@@ -14,8 +14,7 @@ struct RobotListView: View {
     @State private var selectedFaceRobot: Robot?
     @State private var showIntegrations = false
     @State private var showUserProfile = false
-    @State private var robotAwaitingAIKey: Robot?
-    @AppStorage(AIKeyStore.storageKey) private var aiKey: String = ""
+    @State private var robotBlockedByLowBattery: Robot?
 
     // Test Mode Properties
     @State private var logoTapCount = 0
@@ -42,8 +41,9 @@ struct RobotListView: View {
                 refreshableContent
             }
 
-            if let robot = robotPendingModeSelection {
-                modeSelectionOverlay(for: robot)
+            if let selected = robotPendingModeSelection {
+                let liveRobot = viewModel.robots.first(where: { $0.id == selected.id }) ?? selected
+                modeSelectionOverlay(for: liveRobot)
                     .transition(.opacity.combined(with: .scale(scale: 0.95)))
                     .zIndex(10)
             }
@@ -68,11 +68,6 @@ struct RobotListView: View {
         .fullScreenCover(item: $selectedFaceRobot) { robot in
             GismoFaceView(robot: robot)
         }
-        .sheet(item: $robotAwaitingAIKey) { robot in
-            AIKeySheet(isGate: true) {
-                selectedFaceRobot = robot
-            }
-        }
         .sheet(isPresented: $showIntegrations) {
             IntegrationsView()
         }
@@ -89,6 +84,14 @@ struct RobotListView: View {
             }
         } message: { robot in
             Text("\(robot.name) listesinden ve veritabanından silinecek.")
+        }
+        .alert("Pil Kritik Seviyede — Şarja Takın", isPresented: lowBatteryAlertBinding, presenting: robotBlockedByLowBattery) { _ in
+            Button("Tamam", role: .cancel) {
+                robotBlockedByLowBattery = nil
+            }
+        } message: { robot in
+            let pct = robot.clampedBatteryPercent ?? 0
+            Text("\(robot.name) pil seviyesi %\(pct) ile %5'in altında. Batarya sağlığını korumak için kullanım kilitlendi. Lütfen robotu şarja takın.")
         }
         .alert("Geliştirici Modu", isPresented: $showPasswordPrompt) {
             SecureField("Şifre", text: $testPassword)
@@ -371,13 +374,21 @@ struct RobotListView: View {
         }
     }
 
-    /// Yüz / yapay zeka modu yalnızca Yapay Zeka Anahtarı girilmişse açılır
+    /// Yüz / yapay zeka modunu açar (Erişim Anahtarı girilmemişse bile ekran açılır; konuşmaya çalışıldığında uyarı verilir)
     private func openFaceMode(_ robot: Robot) {
-        if aiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            robotAwaitingAIKey = robot
-        } else {
-            selectedFaceRobot = robot
+        if robot.isBatteryDepleted {
+            robotBlockedByLowBattery = robot
+            return
         }
+        selectedFaceRobot = robot
+    }
+
+    private func openControlMode(_ robot: Robot) {
+        if robot.isBatteryDepleted {
+            robotBlockedByLowBattery = robot
+            return
+        }
+        selectedRobot = robot
     }
 
     private var robotListContent: some View {
@@ -397,13 +408,15 @@ struct RobotListView: View {
                         openFaceMode(robot)
                     },
                     onSelectControl: {
-                        selectedRobot = robot
+                        openControlMode(robot)
                     },
                     onRename: {
                         openRenameModal(for: robot)
                     },
                     onCardTap: {
-                        if robot.isOnline || isTestModeEnabled {
+                        if robot.isBatteryDepleted {
+                            robotBlockedByLowBattery = robot
+                        } else if robot.isOnline || isTestModeEnabled {
                             withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
                                 robotPendingModeSelection = robot
                             }
@@ -444,6 +457,17 @@ struct RobotListView: View {
             set: { isPresented in
                 if !isPresented {
                     robotPendingDeletion = nil
+                }
+            }
+        )
+    }
+
+    private var lowBatteryAlertBinding: Binding<Bool> {
+        Binding(
+            get: { robotBlockedByLowBattery != nil },
+            set: { isPresented in
+                if !isPresented {
+                    robotBlockedByLowBattery = nil
                 }
             }
         )
@@ -505,7 +529,14 @@ struct RobotListView: View {
                             .font(.system(size: 13, weight: .medium))
                             .foregroundColor(.gSubtext)
 
-                        StatusBadge(isOnline: robot.isOnline)
+                        HStack(spacing: 8) {
+                            StatusBadge(isOnline: robot.isOnline)
+                            BatteryBadge(
+                                percent: robot.batteryPercent,
+                                voltage: robot.batteryVoltage,
+                                isOnline: robot.isOnline
+                            )
+                        }
                     }
 
                     Spacer(minLength: 0)
@@ -531,7 +562,7 @@ struct RobotListView: View {
                         title: "AI Yüz & Sesli Asistan",
                         subtitle: "Canlı konuşma, yüz takibi, kamera ve Google asistanı",
                         icon: "sparkles",
-                        badge: aiKey.trimmingCharacters(in: .whitespaces).isEmpty ? "ANAHTAR GEREKLİ" : "ÖNERİLEN",
+                        badge: "ÖNERİLEN",
                         tint: .gSuccess
                     ) {
                         dismissModeSelection()
@@ -546,7 +577,7 @@ struct RobotListView: View {
                         tint: .gAccent2
                     ) {
                         dismissModeSelection()
-                        selectedRobot = robot
+                        openControlMode(robot)
                     }
                 }
             }
@@ -1054,43 +1085,57 @@ struct RobotCard: View {
 
                 // Robot Metadata
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         Text(robot.name)
-                            .font(.system(size: 19, weight: .black, design: .rounded))
+                            .font(.system(size: 18, weight: .black, design: .rounded))
                             .foregroundColor(.white)
                             .lineLimit(1)
+                            .minimumScaleFactor(0.75)
 
                         Button {
                             onRename?()
                         } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "pencil")
-                                    .font(.system(size: 10, weight: .bold))
-                                Text("İsim")
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                            }
-                            .foregroundColor(.gCyan)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(
-                                Capsule()
-                                    .fill(Color.gCyan.opacity(0.14))
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(Color.gCyan.opacity(0.35), lineWidth: 1)
-                                    )
-                            )
+                            Image(systemName: "pencil")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(.gCyan)
+                                .frame(width: 24, height: 24)
+                                .background(
+                                    Circle()
+                                        .fill(Color.gCyan.opacity(0.14))
+                                        .overlay(
+                                            Circle()
+                                                .stroke(Color.gCyan.opacity(0.35), lineWidth: 1)
+                                        )
+                                )
                         }
                         .buttonStyle(ScaleButtonStyle())
+                        .fixedSize()
 
-                        Spacer(minLength: 0)
+                        Spacer(minLength: 4)
+
+                        BatteryBadge(
+                            percent: robot.batteryPercent,
+                            voltage: robot.batteryVoltage,
+                            isOnline: robot.isOnline
+                        )
 
                         StatusBadge(isOnline: robot.isOnline)
                     }
 
-                    Text(robot.isOnline ? "Kişisel Robot Arkadaşın • Hazır" : "Şu an çevrimdışı")
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundColor(.gSubtext)
+                    HStack(spacing: 6) {
+                        if robot.isBatteryDepleted, let pct = robot.clampedBatteryPercent {
+                            Image(systemName: "bolt.trianglebadge.exclamationmark.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(.gDanger)
+                            Text("Pil %\(pct) (%5 altı) • Lütfen şarja takın")
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundColor(.gDanger)
+                        } else {
+                            Text(robot.isOnline ? "Kişisel Robot Arkadaşın • Hazır" : "Şu an çevrimdışı")
+                                .font(.system(size: 13, weight: .medium, design: .rounded))
+                                .foregroundColor(.gSubtext)
+                        }
+                    }
                 }
             }
             .contentShape(Rectangle())
@@ -1103,49 +1148,74 @@ struct RobotCard: View {
                 Divider()
                     .background(Color.white.opacity(0.08))
 
-                HStack(spacing: 10) {
+                if robot.isBatteryDepleted, let pct = robot.clampedBatteryPercent {
                     Button {
-                        onSelectFace?()
+                        onCardTap?()
                     } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 13, weight: .bold))
-                            Text("AI Yüz Modu")
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
-                        }
-                        .foregroundColor(.black)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(
-                            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                .fill(LinearGradient.cyberCyan)
-                                .shadow(color: Color.gSuccess.opacity(0.25), radius: 8, x: 0, y: 4)
-                        )
-                    }
-                    .buttonStyle(ScaleButtonStyle())
-
-                    Button {
-                        onSelectControl?()
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: "gamecontroller.fill")
-                                .font(.system(size: 13, weight: .bold))
-                            Text("Manuel Sürüş")
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                        HStack(spacing: 8) {
+                            Image(systemName: "battery.0")
+                                .font(.system(size: 14, weight: .bold))
+                            Text("Pil Bitti (%\(pct)) • Kullanmak İçin Şarja Takın")
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
                         }
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                         .background(
                             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                .fill(Color.white.opacity(0.07))
+                                .fill(Color.gDanger.opacity(0.25))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 13, style: .continuous)
-                                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                                        .stroke(Color.gDanger.opacity(0.55), lineWidth: 1)
                                 )
                         )
                     }
                     .buttonStyle(ScaleButtonStyle())
+                } else {
+                    HStack(spacing: 10) {
+                        Button {
+                            onSelectFace?()
+                        } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 13, weight: .bold))
+                                Text("AI Yüz Modu")
+                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                            }
+                            .foregroundColor(.black)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .fill(LinearGradient.cyberCyan)
+                                    .shadow(color: Color.gSuccess.opacity(0.25), radius: 8, x: 0, y: 4)
+                            )
+                        }
+                        .buttonStyle(ScaleButtonStyle())
+
+                        Button {
+                            onSelectControl?()
+                        } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: "gamecontroller.fill")
+                                    .font(.system(size: 13, weight: .bold))
+                                Text("Manuel Sürüş")
+                                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                            }
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                            .background(
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .fill(Color.white.opacity(0.07))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                            .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                                    )
+                            )
+                        }
+                        .buttonStyle(ScaleButtonStyle())
+                    }
                 }
             }
         }

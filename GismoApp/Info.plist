@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0</string>
+	<string>1.8</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -30,54 +30,58 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>8</string>
 	<key>GIDClientID</key>
 	<string>312777580050-0od6id68t7gh274aveien553acopmrsr.apps.googleusercontent.com</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>whatsapp</string>
 		<string>tel</string>
 	</array>
 	<key>NSAlarmKitUsageDescription</key>
-	<string>Milo senin için alarm ve zamanlayıcı kurabilmek istiyor.</string>
+	<string>Milo, sesli komut verdiğinde senin için alarm ve geri sayım zamanlayıcısı kurabilmek amacıyla Alarm erişimini kullanır. Örneğin "Sabah 07:30'a alarm kur" veya "10 dakikalık makarna zamanlayıcısı başlat" dediğinde alarm oluşturur.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_http._tcp</string>
 	</array>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Milo takvimindeki etkinlikleri sana söyleyebilmek ve yeni etkinlik ekleyebilmek için takvimine erişmek istiyor.</string>
+	<string>Milo, sesli komutla sorduğunda günlük programını okuyabilmek ve isteğin üzerine takvimine yeni etkinlik ekleyebilmek için Takvim erişimini kullanır. Örneğin "Bugün takvimimde ne var?" dediğinde etkinliklerini özetler veya "Yarın saat 14:00'e toplantı ekle" dediğinde kayıt oluşturur.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>Milo takvimindeki etkinlikleri sana söyleyebilmek ve yeni etkinlik ekleyebilmek için takvimine erişmek istiyor.</string>
+	<string>Milo, sesli komutla sorduğunda günlük programını okuyabilmek ve isteğin üzerine takvimine yeni etkinlik ekleyebilmek için Takvim erişimini kullanır. Örneğin "Bugün takvimimde ne var?" dediğinde etkinliklerini özetler veya "Yarın saat 14:00'e toplantı ekle" dediğinde kayıt oluşturur.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Milo fotoğraf çekebilmek için kameraya ihtiyaç duyuyor.</string>
+	<string>Milo; masaüstü robot gövdesinin yüzünü takip ederek sana doğru dönmesi, Erişim Anahtarı karekodunu (QR) taraması, "Fotoğrafımı çek" dediğinde fotoğraf çekmesi ve "Elimde ne var?" diye sorduğunda kameradaki görüntüyü analiz edip yanıtlaması için kamerayı kullanır. Yüz takibi verileri tamamen cihaz içinde işlenir.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Milo rehberindeki kişileri bulup numaralarını, doğum günlerini söyleyebilmek, onları arayabilmek ve mesaj atabilmek için rehberine erişmek istiyor.</string>
-	<key>NSHealthShareUsageDescription</key>
-	<string>Milo adım, nabız, uyku ve aktivite gibi sağlık verilerinle ilgili sorularını yanıtlayabilmek için Sağlık verilerini okumak istiyor.</string>
-	<key>NSHealthUpdateUsageDescription</key>
-	<string>Milo Sağlık uygulamasına veri yazmaz; bu izin yalnızca sistem gereği istenir.</string>
+	<string>Milo, sesli komutla bir kişiyi aramak, mesaj taslağı hazırlamak veya kişi bilgilerini öğrenmek istediğinde Rehber erişimini kullanır. Örneğin "Anneme mesaj yaz" veya "Ahmet'in telefon numarası ne?" dediğinde rehberinden ilgili kişiyi bulur.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Milo robota yerel ağ üzerinden bağlanmak için gereklidir.</string>
+	<string>Milo, aynı Wi-Fi ağındaki fiziksel masaüstü robot gövdesini bulmak, ilk Wi-Fi kurulumunu yapmak ve robota hareket komutları göndermek için yerel ağ erişimini kullanır. Örneğin kurulum sırasında robotun erişim noktasına bağlanarak Wi-Fi ayarlarını iletir.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Milo nerede olduğunu söyleyebilmek, hava durumunu ve yol tarifini verebilmek için konumuna erişmek istiyor.</string>
+	<string>Milo, bulunduğun konuma göre anlık hava durumu bilgisini, adresini ve yol tarifini paylaşabilmek için uygulama kullanılırken konum erişimini kullanır. Örneğin "Bugün burada hava nasıl?" veya "En yakın eczaneye yol tarifi aç" dediğinde mevcut konumunu kullanır.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Milo seninle konuşabilmek için mikrofona ihtiyaç duyuyor.</string>
+	<string>Milo, masaüstü robot arkadaşınla sesli olarak sohbet edebilmen ve sesli komutlarını ("Bugün hava nasıl?", "Biraz sağa dön" gibi) algılayıp yanıtlayabilmesi için mikrofonu kullanır.</string>
 	<key>NSMotionUsageDescription</key>
-	<string>Milo adım sayını, yürüdüğün mesafeyi ve hareket durumunu söyleyebilmek için hareket verilerine erişmek istiyor.</string>
+	<string>Milo, günlük adım sayını, yürüdüğün mesafeyi ve hareket durumunu sorduğunda sana özetleyebilmek için hareket ve fitness verilerini kullanır. Örneğin "Bugün kaç adım attım?" diye sorduğunda adım sayar verilerini okur.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Milo çektiği fotoğrafı galerine kaydetmek için izin istiyor.</string>
+	<string>Milo, sesli komutunla ("Fotoğrafımı çek" veya "Selfie çek" dediğinde) çektiği fotoğrafları telefonunun Fotoğraflar galerisine kaydedebilmek için fotoğraf arşivi ekleme iznini kullanır.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Milo galerindeki son fotoğrafı isteğin üzerine Google Drive, Google Fotoğraflar veya e-posta ile gönderebilmek için fotoğraf arşivine erişmek istiyor.</string>
+	<string>Milo, isteğin üzerine galerindeki son çekilen fotoğrafı görüntülemek, e-posta ekinde göndermek veya Google Drive'a yüklemek için fotoğraf arşivine erişir. Örneğin "Son çektiğin fotoğrafı Drive'a yükle" dediğinde galerideki fotoğrafı kullanır.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Milo yapılacaklarını okuyabilmek ve yeni hatırlatıcı ekleyebilmek için Anımsatıcılar'a erişmek istiyor.</string>
+	<string>Milo, yapılacaklar listendeki görevleri sana okuyabilmek ve sesli komutunla yeni hatırlatıcı ekleyebilmek için Anımsatıcılar erişimini kullanır. Örneğin "Yapılacaklar listemde ne var?" veya "Akşam 20:00'ye ilaç içmeyi hatırlat" dediğinde anımsatıcılarını yönetir.</string>
 	<key>NSRemindersUsageDescription</key>
-	<string>Milo yapılacaklarını okuyabilmek ve yeni hatırlatıcı ekleyebilmek için Anımsatıcılar'a erişmek istiyor.</string>
+	<string>Milo, yapılacaklar listendeki görevleri sana okuyabilmek ve sesli komutunla yeni hatırlatıcı ekleyebilmek için Anımsatıcılar erişimini kullanır. Örneğin "Yapılacaklar listemde ne var?" veya "Akşam 20:00'ye ilaç içmeyi hatırlat" dediğinde anımsatıcılarını yönetir.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Milo seni dinleyebilmek için konuşma tanıma iznine ihtiyaç duyuyor.</string>
+	<string>Milo, verdiğin sesli komutları gerçek zamanlı olarak metne dönüştürüp anlayabilmek ve sorularına yanıt verebilmek için konuşma tanıma özelliğini kullanır. Örneğin "Merhaba Milo, takvimimde bugün ne var?" dediğinde konuşmanı metne çevirir.</string>
 	<key>UILaunchStoryboardName</key>
 	<string></string>
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UIStatusBarHidden</key>
+	<true/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>UIUserInterfaceStyle</key>

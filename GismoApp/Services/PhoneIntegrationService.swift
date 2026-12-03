@@ -4,10 +4,8 @@ import UIKit
 import AVFoundation
 import Contacts
 import EventKit
-import HealthKit
 import CoreMotion
 import CoreLocation
-import CallKit
 import MessageUI
 import UserNotifications
 #if canImport(AlarmKit)
@@ -17,7 +15,7 @@ import AlarmKit
 // MARK: - Telefon (Varsayılan) Entegrasyonları
 //
 // Gismo'nun yapay zekasının iPhone'daki verileri görüp kullanabilmesini sağlar:
-// Kamera, Rehber, Takvim, Anımsatıcılar, Alarm & Zamanlayıcı, Sağlık, Aktivite,
+// Kamera, Rehber, Takvim, Anımsatıcılar, Alarm & Zamanlayıcı, Aktivite,
 // Konum & Hava Durumu, Telefon Araması, Mesajlar, Cihaz Durumu.
 //
 // iOS KISITLARI (Apple güvenlik politikası — hiçbir App Store uygulaması yapamaz):
@@ -26,12 +24,27 @@ import AlarmKit
 //  • Saat uygulamasındaki mevcut alarmları görmek / silmek
 //  • Onaysız arama başlatmak veya onaysız SMS göndermek (sistem onay ekranı çıkar)
 // Bunların yerine: Gismo kendi kurduğu alarmları yönetir (iOS 26+ AlarmKit ile gerçek alarm),
-// aramayı sistem onayıyla başlatır, mesajı hazır taslakla açar, anlık arama durumunu görür.
+// aramayı sistem onayıyla başlatır, mesajı hazır taslakla açar.
 
 enum PhoneCapability: String, CaseIterable, Identifiable {
-    case camera, contacts, calendar, reminders, alarms, health, activity, location, calls, messages, device
+    case camera, contacts, calendar, reminders, alarms, activity, location, calls, messages, device
 
     var id: String { rawValue }
+
+    /// Çin (CHN / CN) bölgesinde arama özelliği devre dışı bırakılır (Guideline 5 uyumluluğu).
+    static var isChinaRegion: Bool {
+        let regionCode = Locale.current.region?.identifier.uppercased() ?? ""
+        if regionCode == "CN" || regionCode == "CHN" { return true }
+        let tz = TimeZone.current.identifier
+        return tz == "Asia/Shanghai" || tz == "Asia/Chongqing" || tz == "Asia/Harbin" || tz == "Asia/Urumqi"
+    }
+
+    static var availableCases: [PhoneCapability] {
+        if isChinaRegion {
+            return allCases.filter { $0 != .calls }
+        }
+        return allCases
+    }
 
     var title: String {
         switch self {
@@ -40,7 +53,6 @@ enum PhoneCapability: String, CaseIterable, Identifiable {
         case .calendar:  return "Takvim"
         case .reminders: return "Anımsatıcılar"
         case .alarms:    return "Alarm & Zamanlayıcı"
-        case .health:    return "Sağlık"
         case .activity:  return "Aktivite & Hareket"
         case .location:  return "Konum & Hava Durumu"
         case .calls:     return "Telefon Araması"
@@ -56,10 +68,9 @@ enum PhoneCapability: String, CaseIterable, Identifiable {
         case .calendar:  return "Etkinlikleri görme ve yeni etkinlik ekleme"
         case .reminders: return "Yapılacaklar listesi, hatırlatıcı ekleme"
         case .alarms:    return "Alarm kurma, zamanlayıcı, kurulu alarmları görme"
-        case .health:    return "Adım, nabız, uyku, kalori, kilo, oksijen"
         case .activity:  return "Adım sayar, mesafe, kat, anlık hareket"
         case .location:  return "Neredeyim, hava durumu, yol tarifi"
-        case .calls:     return "Kişiyi arama, anlık arama durumu"
+        case .calls:     return "Rehberdeki kişiyi sistem onayıyla arama"
         case .messages:  return "SMS / iMessage / WhatsApp taslağı"
         case .device:    return "Pil, depolama, fener, ekran parlaklığı"
         }
@@ -72,7 +83,6 @@ enum PhoneCapability: String, CaseIterable, Identifiable {
         case .calendar:  return "calendar"
         case .reminders: return "checklist"
         case .alarms:    return "alarm.fill"
-        case .health:    return "heart.fill"
         case .activity:  return "figure.walk"
         case .location:  return "location.fill"
         case .calls:     return "phone.fill"
@@ -88,7 +98,6 @@ enum PhoneCapability: String, CaseIterable, Identifiable {
         case .calendar:  return Color(red: 1.00, green: 0.33, blue: 0.33)
         case .reminders: return Color(red: 1.00, green: 0.62, blue: 0.20)
         case .alarms:    return Color(red: 1.00, green: 0.75, blue: 0.20)
-        case .health:    return Color(red: 1.00, green: 0.30, blue: 0.45)
         case .activity:  return Color(red: 0.45, green: 0.90, blue: 0.35)
         case .location:  return Color(red: 0.25, green: 0.60, blue: 1.00)
         case .calls:     return Color(red: 0.25, green: 0.85, blue: 0.40)
@@ -112,7 +121,7 @@ enum PhonePermissionState: Equatable {
 
     var label: String {
         switch self {
-        case .notDetermined: return "İzin Ver"
+        case .notDetermined: return "Devam Et"
         case .granted:       return "Açık"
         case .denied:        return "Ayarlar"
         case .unavailable:   return "Desteklenmiyor"
@@ -132,16 +141,12 @@ final class PhoneIntegrationService: ObservableObject {
 
     private let contactStore = CNContactStore()
     private let eventStore = EKEventStore()
-    private let healthStore = HKHealthStore()
     private let pedometer = CMPedometer()
     private let motionManager = CMMotionActivityManager()
-    private let callObserver = CXCallObserver()
     private lazy var locationFetcher = LocationFetcher()
     private let messagePresenter = MessageComposerPresenter()
 
     private init() {
-        // HealthKit yeteneği sonradan eklenmiş olabilir: her açılışta yeniden denensin
-        UserDefaults.standard.set(false, forKey: "phoneCap.health.missingEntitlement")
         for cap in PhoneCapability.allCases {
             let key = Self.enabledKey(cap)
             enabledMap[cap] = UserDefaults.standard.object(forKey: key) as? Bool ?? true
@@ -161,7 +166,7 @@ final class PhoneIntegrationService: ObservableObject {
     }
 
     var activeCount: Int {
-        PhoneCapability.allCases.filter { isEnabled($0) && states[$0] == .granted }.count
+        PhoneCapability.availableCases.filter { isEnabled($0) && states[$0] == .granted }.count
     }
 
     func refreshStates() {
@@ -211,12 +216,6 @@ final class PhoneIntegrationService: ObservableObject {
             }
             #endif
             return states[.alarms] ?? .notDetermined
-        case .health:
-            guard HKHealthStore.isHealthDataAvailable() else { return .unavailable }
-            // Uygulama HealthKit yeteneği olmadan imzalandıysa (Xcode > Signing & Capabilities > HealthKit eklenmemiş)
-            if UserDefaults.standard.bool(forKey: "phoneCap.health.missingEntitlement") { return .unavailable }
-            // Okuma izni durumu gizlilik gereği sorgulanamaz; istendi mi bilgisini tutarız
-            return UserDefaults.standard.bool(forKey: "phoneCap.health.requested") ? .granted : .notDetermined
         case .activity:
             guard CMPedometer.isStepCountingAvailable() || CMMotionActivityManager.isActivityAvailable() else { return .unavailable }
             switch CMMotionActivityManager.authorizationStatus() {
@@ -273,20 +272,6 @@ final class PhoneIntegrationService: ObservableObject {
             let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
             await refreshNotificationState()
             return granted
-        case .health:
-            guard HKHealthStore.isHealthDataAvailable() else { return false }
-            do {
-                try await healthStore.requestAuthorization(toShare: [], read: Self.healthReadTypes)
-                UserDefaults.standard.set(true, forKey: "phoneCap.health.requested")
-                UserDefaults.standard.set(false, forKey: "phoneCap.health.missingEntitlement")
-                return true
-            } catch {
-                print("[Health] Yetki hatası: \(error.localizedDescription)")
-                if error.localizedDescription.lowercased().contains("entitlement") {
-                    UserDefaults.standard.set(true, forKey: "phoneCap.health.missingEntitlement")
-                }
-                return false
-            }
         case .activity:
             // CoreMotion izni ilk sorguda istenir
             return await withCheckedContinuation { cont in
@@ -312,9 +297,6 @@ final class PhoneIntegrationService: ObservableObject {
         case .granted:
             return nil
         case .unavailable:
-            if cap == .health && HKHealthStore.isHealthDataAvailable() {
-                return "Sağlık erişimi bu uygulama derlemesinde etkin değil (HealthKit yeteneği eklenmemiş). Geliştirici Xcode'da Signing & Capabilities > + Capability > HealthKit eklemeli."
-            }
             return "\(cap.title) bu cihazda desteklenmiyor."
         case .denied:
             return "\(cap.title) izni reddedilmiş. Kullanıcı iPhone Ayarlar > Milo bölümünden izni açmalı."
@@ -327,8 +309,8 @@ final class PhoneIntegrationService: ObservableObject {
     // MARK: - Gemini Araç Tanımları
 
     nonisolated static let readOnlyToolNames: Set<String> = [
-        "getDateTime", "searchContacts", "getUpcomingBirthdays", "getCallStatus",
-        "getCalendarEvents", "getReminders", "listAlarms", "getHealthData", "getActivity",
+        "getDateTime", "searchContacts", "getUpcomingBirthdays",
+        "getCalendarEvents", "getReminders", "listAlarms", "getActivity",
         "getLocation", "getWeather", "getDeviceStatus", "analyzeCamera"
     ]
 
@@ -357,9 +339,6 @@ final class PhoneIntegrationService: ObservableObject {
             ["name": "makePhoneCall",
              "description": "Rehberdeki bir kişiyi veya numarayı telefonla arar (iOS arama onay ekranı açılır). Önce kullanıcıdan onay al.",
              "parameters": obj(["contactOrNumber": s("Kişi adı (örn: 'Annem') veya telefon numarası.")], ["contactOrNumber"])],
-            ["name": "getCallStatus",
-             "description": "Şu an devam eden / beklemedeki / gelen bir telefon araması olup olmadığını söyler. (Arama geçmişi iOS tarafından paylaşılmaz.)",
-             "parameters": obj([:])],
             ["name": "sendPhoneMessage",
              "description": "Telefonun kendi Mesajlar uygulamasıyla (SMS/iMessage) mesaj taslağı açar; kullanıcı 'Gönder'e dokunarak yollar. Önce mesajı ve alıcıyı kullanıcıya teyit ettir.",
              "parameters": obj(["contactOrNumber": s("Kişi adı veya numara."), "message": s("Mesaj metni.")], ["contactOrNumber", "message"])],
@@ -392,10 +371,6 @@ final class PhoneIntegrationService: ObservableObject {
             ["name": "cancelAlarm",
              "description": "Milo'nun kurduğu alarm/zamanlayıcıyı iptal eder.",
              "parameters": obj(["query": s("Etiket, saat ('07:30') veya hepsi için 'hepsi'.")], ["query"])],
-            ["name": "getHealthData",
-             "description": "Apple Sağlık verilerini okur.",
-             "parameters": obj(["metric": s("summary | steps | distance | activeEnergy | exercise | flights | heartRate | restingHeartRate | hrv | sleep | weight | bloodOxygen"),
-                                "days": i("Kaç günlük veri (varsayılan 1 = bugün).")], ["metric"])],
             ["name": "getActivity",
              "description": "Telefonun hareket sensöründen adım, mesafe, çıkılan kat ve şu anki hareket durumunu (yürüyor, koşuyor, araçta, duruyor) verir.",
              "parameters": obj(["days": i("0 = bugün, 1 = dün ... (varsayılan 0).")])],
@@ -423,11 +398,11 @@ final class PhoneIntegrationService: ObservableObject {
     nonisolated static let promptSummary = """
     TELEFON ERİŞİMİN (iPhone): Kamera (analyzeCamera ile gördüğünü anlatma), Rehber (searchContacts, getUpcomingBirthdays), \
     Takvim (getCalendarEvents, createCalendarEvent), Anımsatıcılar (getReminders, createReminder), Alarm/Zamanlayıcı (setAlarm, setTimer, listAlarms, cancelAlarm), \
-    Sağlık (getHealthData), Aktivite (getActivity), Konum/Hava (getLocation, getWeather, openMapsDirections), Telefon (makePhoneCall, getCallStatus), \
+    Aktivite (getActivity), Konum/Hava (getLocation, getWeather, openMapsDirections), Telefon (makePhoneCall), \
     Mesajlar (sendPhoneMessage, sendWhatsAppMessage), Cihaz (getDeviceStatus, setFlashlight, setScreenBrightness), tarih/saat (getDateTime).
     Arama yapmadan ve mesaj taslağı açmadan önce alıcıyı ve mesajı tekrar edip onay iste.
     iOS KISITI: Gelen SMS'leri okumak, arama geçmişini (gelen/cevapsız aramalar) görmek ve Saat uygulamasındaki mevcut alarmları görmek Apple tarafından hiçbir uygulamaya izin verilmez. \
-    Kullanıcı bunları sorarsa kibarca iOS'un buna izin vermediğini söyle ve yapabileceğin alternatifi öner (ör. şu anki arama durumu, Milo'nun kurduğu alarmlar).
+    Kullanıcı bunları sorarsa kibarca iOS'un buna izin vermediğini söyle ve yapabileceğin alternatifi öner (ör. Milo'nun kurduğu alarmlar).
     Bir araç "kapalı" veya "izin verilmedi" derse kullanıcıya Entegrasyonlar > Telefon bölümünden açabileceğini söyle.
     """
 
@@ -440,7 +415,6 @@ final class PhoneIntegrationService: ObservableObject {
         case "searchContacts":       return await searchContacts(query: str(args["query"]))
         case "getUpcomingBirthdays": return await upcomingBirthdays(days: int(args["days"]) ?? 30)
         case "makePhoneCall":        return await makePhoneCall(str(args["contactOrNumber"]))
-        case "getCallStatus":        return callStatus()
         case "sendPhoneMessage":     return await sendPhoneMessage(str(args["contactOrNumber"]), str(args["message"]))
         case "sendWhatsAppMessage":  return await sendWhatsApp(str(args["contactOrNumber"]), str(args["message"]))
         case "getCalendarEvents":    return await calendarEvents(start: str(args["startDate"]), days: int(args["days"]) ?? 1)
@@ -451,7 +425,6 @@ final class PhoneIntegrationService: ObservableObject {
         case "setTimer":             return await setTimer(minutes: int(args["minutes"]) ?? 0, seconds: int(args["seconds"]) ?? 0, label: str(args["label"]))
         case "listAlarms":           return await listAlarms()
         case "cancelAlarm":          return await cancelAlarm(query: str(args["query"]))
-        case "getHealthData":        return await healthData(metric: str(args["metric"]), days: int(args["days"]) ?? 1)
         case "getActivity":          return await activity(daysAgo: int(args["days"]) ?? 0)
         case "getLocation":          return await location()
         case "getWeather":           return await weather(place: str(args["place"]))
@@ -663,6 +636,9 @@ final class PhoneIntegrationService: ObservableObject {
     // MARK: Arama & Mesaj
 
     private func makePhoneCall(_ target: String) async -> String {
+        if PhoneCapability.isChinaRegion {
+            return "Bu bölgede telefon araması özelliği devre dışıdır."
+        }
         if let msg = await ensureReady(.calls) { return msg }
         guard let (name, number) = await resolvePhone(target) else {
             return "'\(target)' için telefon numarası bulunamadı (rehber izni açık mı?)."
@@ -671,19 +647,6 @@ final class PhoneIntegrationService: ObservableObject {
         let ok = await UIApplication.shared.open(url)
         return ok ? "\(name) (\(number)) için arama ekranı açıldı; iOS onayıyla arama başlıyor."
                   : "Bu cihaz telefon araması yapamıyor."
-    }
-
-    private func callStatus() -> String {
-        let calls = callObserver.calls
-        guard !calls.isEmpty else {
-            return "Şu an devam eden bir telefon araması yok. (iOS arama geçmişini uygulamalarla paylaşmaz.)"
-        }
-        return calls.map { c in
-            if c.hasEnded { return "• Az önce biten bir arama" }
-            if c.isOnHold { return "• Beklemede bir arama" }
-            if !c.hasConnected { return c.isOutgoing ? "• Çalan giden arama" : "• Şu an GELEN bir arama çalıyor" }
-            return c.isOutgoing ? "• Devam eden giden arama" : "• Devam eden gelen arama"
-        }.joined(separator: "\n")
     }
 
     private func sendPhoneMessage(_ target: String, _ message: String) async -> String {
@@ -911,153 +874,6 @@ final class PhoneIntegrationService: ObservableObject {
         let ids = Set(targets.map(\.id))
         storedAlarms = all.filter { !ids.contains($0.id) }
         return "\(targets.count) alarm/zamanlayıcı iptal edildi."
-    }
-
-    // MARK: Sağlık (HealthKit)
-
-    private static let healthReadTypes: Set<HKObjectType> = {
-        var set: Set<HKObjectType> = []
-        let ids: [HKQuantityTypeIdentifier] = [.stepCount, .distanceWalkingRunning, .activeEnergyBurned, .appleExerciseTime,
-                                               .flightsClimbed, .heartRate, .restingHeartRate, .heartRateVariabilitySDNN,
-                                               .bodyMass, .oxygenSaturation]
-        for id in ids { if let t = HKObjectType.quantityType(forIdentifier: id) { set.insert(t) } }
-        if let sleep = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) { set.insert(sleep) }
-        return set
-    }()
-
-    private func healthSum(_ id: HKQuantityTypeIdentifier, _ unit: HKUnit, _ start: Date, _ end: Date) async -> Double? {
-        guard let type = HKQuantityType.quantityType(forIdentifier: id) else { return nil }
-        let pred = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
-        return await withCheckedContinuation { cont in
-            let q = HKStatisticsQuery(quantityType: type, quantitySamplePredicate: pred, options: .cumulativeSum) { _, stats, _ in
-                cont.resume(returning: stats?.sumQuantity()?.doubleValue(for: unit))
-            }
-            healthStore.execute(q)
-        }
-    }
-
-    private func healthStats(_ id: HKQuantityTypeIdentifier, _ unit: HKUnit, _ start: Date, _ end: Date) async -> (avg: Double, min: Double, max: Double)? {
-        guard let type = HKQuantityType.quantityType(forIdentifier: id) else { return nil }
-        let pred = HKQuery.predicateForSamples(withStart: start, end: end, options: .strictStartDate)
-        return await withCheckedContinuation { cont in
-            let q = HKStatisticsQuery(quantityType: type, quantitySamplePredicate: pred,
-                                      options: [.discreteAverage, .discreteMin, .discreteMax]) { _, stats, _ in
-                guard let s = stats, let a = s.averageQuantity(), let mn = s.minimumQuantity(), let mx = s.maximumQuantity() else {
-                    cont.resume(returning: nil); return
-                }
-                cont.resume(returning: (a.doubleValue(for: unit), mn.doubleValue(for: unit), mx.doubleValue(for: unit)))
-            }
-            healthStore.execute(q)
-        }
-    }
-
-    private func healthLatest(_ id: HKQuantityTypeIdentifier, _ unit: HKUnit) async -> (Double, Date)? {
-        guard let type = HKQuantityType.quantityType(forIdentifier: id) else { return nil }
-        let sort = NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: false)
-        return await withCheckedContinuation { cont in
-            let q = HKSampleQuery(sampleType: type, predicate: nil, limit: 1, sortDescriptors: [sort]) { _, samples, _ in
-                guard let s = samples?.first as? HKQuantitySample else { cont.resume(returning: nil); return }
-                cont.resume(returning: (s.quantity.doubleValue(for: unit), s.endDate))
-            }
-            healthStore.execute(q)
-        }
-    }
-
-    /// Belirtilen gece için toplam uyku süresi (saat). Farklı kaynakların çakışan kayıtları birleştirilir.
-    private func sleepHours(nightEnding end: Date) async -> Double? {
-        guard let type = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else { return nil }
-        let cal = Calendar.current
-        let dayStart = cal.startOfDay(for: end)
-        let start = dayStart.addingTimeInterval(-6 * 3600)   // önceki gün 18:00
-        let finish = dayStart.addingTimeInterval(14 * 3600)  // bu gün 14:00
-        let pred = HKQuery.predicateForSamples(withStart: start, end: finish, options: [])
-        let asleep: Set<Int> = Set(HKCategoryValueSleepAnalysis.allAsleepValues.map(\.rawValue))
-        let intervals: [(Date, Date)] = await withCheckedContinuation { cont in
-            let q = HKSampleQuery(sampleType: type, predicate: pred, limit: HKObjectQueryNoLimit, sortDescriptors: nil) { _, samples, _ in
-                let list = (samples as? [HKCategorySample] ?? []).filter { asleep.contains($0.value) }.map { ($0.startDate, $0.endDate) }
-                cont.resume(returning: list)
-            }
-            healthStore.execute(q)
-        }
-        guard !intervals.isEmpty else { return nil }
-        var merged: [(Date, Date)] = []
-        for iv in intervals.sorted(by: { $0.0 < $1.0 }) {
-            if let last = merged.last, iv.0 <= last.1 { merged[merged.count - 1].1 = max(last.1, iv.1) }
-            else { merged.append(iv) }
-        }
-        return merged.reduce(0) { $0 + $1.1.timeIntervalSince($1.0) } / 3600
-    }
-
-    private func healthData(metric: String, days: Int) async -> String {
-        if let msg = await ensureReady(.health) { return msg }
-        let cal = Calendar.current
-        let end = Date()
-        let span = max(1, min(days, 90))
-        let start = cal.date(byAdding: .day, value: -(span - 1), to: cal.startOfDay(for: end)) ?? end
-        let period = span == 1 ? "Bugün" : "Son \(span) gün"
-        let noData = "\(period) için bu veriye Sağlık uygulamasında kayıt yok (veya Milo'ya okuma izni verilmemiş — Sağlık > Paylaşım > Uygulamalar > Milo)."
-        let perMinute = HKUnit.count().unitDivided(by: .minute())
-
-        func n(_ v: Double, _ digits: Int = 0) -> String { String(format: "%.\(digits)f", v) }
-
-        switch metric.lowercased() {
-        case "steps":
-            guard let v = await healthSum(.stepCount, .count(), start, end) else { return noData }
-            return "\(period) adım: \(n(v))" + (span > 1 ? " (günlük ort. \(n(v / Double(span))))" : "")
-        case "distance":
-            guard let v = await healthSum(.distanceWalkingRunning, .meterUnit(with: .kilo), start, end) else { return noData }
-            return "\(period) yürüme+koşu mesafesi: \(n(v, 2)) km"
-        case "activeenergy", "calories":
-            guard let v = await healthSum(.activeEnergyBurned, .kilocalorie(), start, end) else { return noData }
-            return "\(period) aktif enerji: \(n(v)) kcal"
-        case "exercise":
-            guard let v = await healthSum(.appleExerciseTime, .minute(), start, end) else { return noData }
-            return "\(period) egzersiz süresi: \(n(v)) dakika"
-        case "flights":
-            guard let v = await healthSum(.flightsClimbed, .count(), start, end) else { return noData }
-            return "\(period) çıkılan kat: \(n(v))"
-        case "heartrate":
-            guard let s = await healthStats(.heartRate, perMinute, start, end) else { return noData }
-            let latest = await healthLatest(.heartRate, perMinute)
-            return "\(period) nabız: ort. \(n(s.avg)) bpm (min \(n(s.min)), max \(n(s.max)))"
-                + (latest.map { ". Son ölçüm: \(n($0.0)) bpm (\(Self.format($0.1, "HH:mm")))" } ?? "")
-        case "restingheartrate":
-            guard let v = await healthLatest(.restingHeartRate, perMinute) else { return noData }
-            return "Dinlenik nabız: \(n(v.0)) bpm (\(Self.format(v.1, "d MMM")))"
-        case "hrv":
-            guard let v = await healthLatest(.heartRateVariabilitySDNN, .secondUnit(with: .milli)) else { return noData }
-            return "Kalp atış değişkenliği (HRV): \(n(v.0)) ms (\(Self.format(v.1, "d MMM HH:mm")))"
-        case "sleep":
-            var lines: [String] = []
-            for offset in 0..<span {
-                let day = cal.date(byAdding: .day, value: -offset, to: end) ?? end
-                if let h = await sleepHours(nightEnding: day) {
-                    lines.append("• \(Self.format(day, "d MMM EEEE")) gecesi: \(Int(h)) sa \(Int((h - Double(Int(h))) * 60)) dk")
-                }
-            }
-            return lines.isEmpty ? "Uyku kaydı bulunamadı (Apple Watch / uyku takibi gerekli)." : "Uyku:\n" + lines.joined(separator: "\n")
-        case "weight":
-            guard let v = await healthLatest(.bodyMass, .gramUnit(with: .kilo)) else { return noData }
-            return "Son kilo kaydı: \(n(v.0, 1)) kg (\(Self.format(v.1, "d MMMM yyyy")))"
-        case "bloodoxygen", "oxygen":
-            guard let v = await healthLatest(.oxygenSaturation, .percent()) else { return noData }
-            return "Son kan oksijeni: %\(n(v.0 * 100)) (\(Self.format(v.1, "d MMM HH:mm")))"
-        default: // summary
-            async let steps = healthSum(.stepCount, .count(), start, end)
-            async let dist = healthSum(.distanceWalkingRunning, .meterUnit(with: .kilo), start, end)
-            async let energy = healthSum(.activeEnergyBurned, .kilocalorie(), start, end)
-            async let exercise = healthSum(.appleExerciseTime, .minute(), start, end)
-            async let resting = healthLatest(.restingHeartRate, perMinute)
-            async let sleep = sleepHours(nightEnding: end)
-            var lines: [String] = []
-            if let v = await steps { lines.append("Adım: \(n(v))") }
-            if let v = await dist { lines.append("Mesafe: \(n(v, 2)) km") }
-            if let v = await energy { lines.append("Aktif enerji: \(n(v)) kcal") }
-            if let v = await exercise { lines.append("Egzersiz: \(n(v)) dk") }
-            if let v = await resting { lines.append("Dinlenik nabız: \(n(v.0)) bpm") }
-            if let h = await sleep { lines.append("Dün gece uyku: \(Int(h)) sa \(Int((h - Double(Int(h))) * 60)) dk") }
-            return lines.isEmpty ? noData : "\(period) sağlık özeti — " + lines.joined(separator: ", ")
-        }
     }
 
     // MARK: Aktivite (CoreMotion)

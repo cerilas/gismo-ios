@@ -23,13 +23,23 @@ class ESPService {
         guard let url = URL(string: "\(baseURL)/scan") else {
             throw ESPError.invalidURL
         }
-        let (data, response) = try await session.data(from: url)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(from: url)
+        } catch let urlError as URLError {
+            throw ESPError.networkFailure(urlError.localizedDescription)
+        }
         guard let httpResponse = response as? HTTPURLResponse,
               httpResponse.statusCode == 200 else {
             throw ESPError.serverError
         }
-        let decoded = try JSONDecoder().decode([ESPNetworkResponse].self, from: data)
-        return decoded.map { WiFiNetwork(ssid: $0.ssid, rssi: $0.rssi, isSecured: $0.auth != 0) }
+        do {
+            let decoded = try JSONDecoder().decode([ESPNetworkResponse].self, from: data)
+            return decoded.map { WiFiNetwork(ssid: $0.ssid, rssi: $0.rssi, isSecured: $0.auth != 0) }
+        } catch {
+            throw ESPError.invalidResponse
+        }
     }
 
     // MARK: - Send WiFi Credentials
@@ -79,6 +89,16 @@ struct ESPStatus: Codable {
     let connected: Bool
     let ip: String?
     let ssid: String?
+    let batteryPercent: Int?
+    let batteryVoltage: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case connected
+        case ip
+        case ssid
+        case batteryPercent = "battery_percent"
+        case batteryVoltage = "battery_voltage"
+    }
 }
 
 // MARK: - Errors
@@ -86,13 +106,22 @@ struct ESPStatus: Codable {
 enum ESPError: LocalizedError {
     case invalidURL
     case serverError
+    case invalidResponse
+    case networkFailure(String)
     case notConnectedToESP
 
     var errorDescription: String? {
         switch self {
-        case .invalidURL:         return "Geçersiz URL."
-        case .serverError:        return "ESP32 yanıt vermedi."
-        case .notConnectedToESP:  return "Lütfen önce ESP32'nin WiFi ağına bağlanın."
+        case .invalidURL:
+            return "Geçersiz robot adresi (URL)."
+        case .serverError:
+            return "Robot (ESP32) geçerli yanıt vermedi. Robotun açık ve AP modunda olduğundan emin olun."
+        case .invalidResponse:
+            return "Robottan gelen WiFi listesi okunamadı. Lütfen tekrar tarayın."
+        case .networkFailure(let detail):
+            return "Robota (192.168.4.1) bağlanılamadı: \(detail). iPhone Ayarlar > Milo > Yerel Ağ izninin açık olduğundan ve GISMO_AP ağına bağlı olduğunuzdan emin olun."
+        case .notConnectedToESP:
+            return "Lütfen önce robotun GISMO_AP WiFi ağına bağlanın."
         }
     }
 }

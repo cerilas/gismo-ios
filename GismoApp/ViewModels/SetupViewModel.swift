@@ -8,6 +8,7 @@ enum SetupStep: Int, CaseIterable {
     case success      = 3
 }
 
+@MainActor
 class SetupViewModel: ObservableObject {
     @Published var currentStep: SetupStep = .connectToESP
     @Published var networks: [WiFiNetwork] = []
@@ -110,13 +111,6 @@ class SetupViewModel: ObservableObject {
         }
 
         return Robot(id: robotID, name: robotName, ipAddress: selectedNetwork?.ssid ?? "", isOnline: false)
-    }
-
-    // MARK: - Developer Bypass
-    func skipSetupForTesting() {
-        self.selectedNetwork = WiFiNetwork(ssid: "Test_Agi", rssi: -50, isSecured: true)
-        self.password = "12345"
-        self.currentStep = .success
     }
 
     private func savedPassword(for ssid: String) -> String? {

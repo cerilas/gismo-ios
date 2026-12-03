@@ -34,8 +34,18 @@ class ControlViewModel: ObservableObject {
             else { return }
 
             Task { @MainActor in
+                let wasDepleted = self.robot.isBatteryDepleted
                 self.robot = updatedRobot
                 self.isConnected = updatedRobot.isOnline
+                if updatedRobot.isBatteryDepleted {
+                    self.errorMessage = "Pil seviyesi %5'in altında! Lütfen robotu şarja takın."
+                    if !wasDepleted && self.currentCommand != .stop {
+                        self.currentCommand = .stop
+                        Task {
+                            try? await DatabaseService.shared.sendCommand(.stop, to: updatedRobot.id)
+                        }
+                    }
+                }
             }
         }
     }
@@ -51,6 +61,12 @@ class ControlViewModel: ObservableObject {
     func sendCommand(_ command: RobotCommand) {
         guard isConnected else {
             errorMessage = "Robot çevrimdışı. Komut gönderilemedi."
+            return
+        }
+
+        if robot.isBatteryDepleted && command != .stop {
+            errorMessage = "Pil seviyesi %5'in altında! Lütfen robotu şarja takın."
+            currentCommand = .stop
             return
         }
 

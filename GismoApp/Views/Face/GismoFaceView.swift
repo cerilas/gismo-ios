@@ -145,6 +145,7 @@ struct GismoFaceView: View {
     @StateObject private var vm: GismoFaceViewModel
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AIKeyStore.storageKey) private var aiKey: String = ""
+    @AppStorage(AIKeyStore.consentStorageKey) private var aiConsentAccepted: Bool = false
     @State private var pulse = false
     @State private var blink = false
     @State private var floatPhase = false
@@ -160,10 +161,15 @@ struct GismoFaceView: View {
     var body: some View {
         GeometryReader { geometry in
             // ──── Ekran bölünmesi: göz takibi aktifse %58 yüz + %42 kamera ────
-            let panelW    = vm.isTrackingEnabled ? geometry.size.width * 0.58 : geometry.size.width
-            let canvasSize = min(panelW * 0.92, geometry.size.height * 1.65)
-            let eyeWidth   = canvasSize * emotion.eyeWidthRatio
-            let eyeHeight  = canvasSize * emotion.eyeHeightRatio
+            let isSplit     = vm.isTrackingEnabled
+            let panelW      = isSplit ? (geometry.size.width * 0.58).rounded(.down) : geometry.size.width
+            let rightPanelW = max(0, geometry.size.width - panelW)
+            let canvasSize  = isSplit
+                ? min(panelW * 0.86, geometry.size.height * 1.18)
+                : min(panelW * 0.92, geometry.size.height * 1.65)
+            let eyeWidth    = canvasSize * emotion.eyeWidthRatio
+            let eyeHeight   = canvasSize * emotion.eyeHeightRatio
+            let hudBtnSize: CGFloat = isSplit ? 34 : 40
 
             ZStack {
                 // Tam ekran arka plan (her iki panelin altında)
@@ -180,10 +186,13 @@ struct GismoFaceView: View {
                             startRadius: canvasSize * 0.08,
                             endRadius: canvasSize * 0.8
                         )
+                        .frame(width: panelW, height: geometry.size.height)
                         .scaleEffect(pulse ? 1.08 : 0.94)
                         .animation(.easeInOut(duration: emotion.pulseDuration).repeatForever(autoreverses: true), value: pulse)
+                        .allowsHitTesting(false)
 
                         FaceEffectLayer(emotion: emotion, canvasSize: canvasSize, floatPhase: floatPhase)
+                            .frame(width: panelW, height: geometry.size.height)
 
                         VStack(spacing: canvasSize * 0.04) {
                             Spacer(minLength: canvasSize * 0.02)
@@ -217,16 +226,16 @@ struct GismoFaceView: View {
                         )
                         .opacity(vm.isRobotBodyOnline ? 1.0 : 0.0)
                         .animation(.easeInOut(duration: 0.55), value: vm.isRobotBodyOnline)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(width: panelW, height: geometry.size.height)
 
                         // Üst butonlar + duygu + durum (Futuristic Cyber HUD)
-                        VStack {
-                            HStack(spacing: 10) {
+                        VStack(spacing: 0) {
+                            HStack(spacing: isSplit ? 6 : 10) {
                                 Button { dismiss() } label: {
                                     Image(systemName: "xmark")
-                                        .font(.system(size: 14, weight: .bold))
+                                        .font(.system(size: isSplit ? 12 : 14, weight: .bold))
                                         .foregroundColor(.white.opacity(0.9))
-                                        .frame(width: 40, height: 40)
+                                        .frame(width: hudBtnSize, height: hudBtnSize)
                                         .background(
                                             Circle()
                                                 .fill(Color.black.opacity(0.38))
@@ -235,21 +244,30 @@ struct GismoFaceView: View {
                                 }
                                 .buttonStyle(ScaleButtonStyle())
 
-                                // Göz / Yüz Takip Butonu — aktifken neon halka + etiket
+                                // Göz / Yüz Takip Butonu — aktifken neon halka + tek satır etiket
                                 Button {
-                                    withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) {
+                                    withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
                                         vm.isTrackingEnabled.toggle()
                                     }
                                 } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: vm.isTrackingEnabled ? "viewfinder" : "eye.slash.fill")
-                                            .font(.system(size: 14, weight: .bold))
-                                        Text(vm.isTrackingEnabled ? "TAKİP AÇIK" : "TAKİP")
+                                    HStack(spacing: 5) {
+                                        if vm.isTrackingEnabled {
+                                            Circle()
+                                                .fill(emotion.primary)
+                                                .frame(width: 6, height: 6)
+                                                .shadow(color: emotion.primary, radius: 4)
+                                        } else {
+                                            Image(systemName: "viewfinder")
+                                                .font(.system(size: 13, weight: .bold))
+                                        }
+                                        Text("TAKİP")
                                             .font(.system(size: 10, weight: .black, design: .monospaced))
+                                            .lineLimit(1)
+                                            .fixedSize(horizontal: true, vertical: false)
                                     }
-                                    .foregroundColor(vm.isTrackingEnabled ? emotion.primary : .white.opacity(0.45))
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 40)
+                                    .foregroundColor(vm.isTrackingEnabled ? emotion.primary : .white.opacity(0.55))
+                                    .padding(.horizontal, isSplit ? 10 : 12)
+                                    .frame(height: hudBtnSize)
                                     .background(
                                         Capsule()
                                             .fill(
@@ -274,9 +292,9 @@ struct GismoFaceView: View {
                                     vm.speakDemoGreeting()
                                 } label: {
                                     Image(systemName: vm.isSpeaking ? "waveform" : "speaker.wave.2.fill")
-                                        .font(.system(size: 14, weight: .bold))
+                                        .font(.system(size: isSplit ? 12 : 14, weight: .bold))
                                         .foregroundColor(vm.isSpeaking ? emotion.primary : .white.opacity(0.8))
-                                        .frame(width: 40, height: 40)
+                                        .frame(width: hudBtnSize, height: hudBtnSize)
                                         .background(
                                             Circle()
                                                 .fill(
@@ -295,14 +313,14 @@ struct GismoFaceView: View {
                                 }
                                 .buttonStyle(ScaleButtonStyle())
 
-                                // Klavye / Manuel Metin Giriş Butonu (1. sesli deneme başarısız olduğunda otomatik açılır, istenirse buradan da açılabilir)
+                                // Klavye / Manuel Metin Giriş Butonu
                                 Button {
                                     vm.openManualInputFromHUD()
                                 } label: {
                                     Image(systemName: "keyboard.fill")
-                                        .font(.system(size: 13, weight: .bold))
+                                        .font(.system(size: isSplit ? 11 : 13, weight: .bold))
                                         .foregroundColor(vm.activeManualInputPrompt != nil ? emotion.primary : .white.opacity(0.8))
-                                        .frame(width: 40, height: 40)
+                                        .frame(width: hudBtnSize, height: hudBtnSize)
                                         .background(
                                             Circle()
                                                 .fill(
@@ -321,27 +339,57 @@ struct GismoFaceView: View {
                                 }
                                 .buttonStyle(ScaleButtonStyle())
 
-                                Spacer()
+                                Spacer(minLength: 6)
 
-                                // Sağ üst: Duygu & Robot Durum Rozeti
-                                HStack(spacing: 8) {
+                                // Sağ üst: Duygu & Robot Durum Rozeti + Canlı Pil Göstergesi (tek satır garantili)
+                                HStack(spacing: isSplit ? 6 : 8) {
+                                    if vm.isRobotBodyOnline, vm.robot.hasValidBattery, let pct = vm.robot.clampedBatteryPercent {
+                                        let batteryColor: Color = pct <= 15 ? .gDanger : (pct <= 30 ? .gWarning : .gSuccess)
+                                        HStack(spacing: 3) {
+                                            Image(systemName: vm.robot.batterySymbolName)
+                                                .font(.system(size: isSplit ? 10 : 11, weight: .bold))
+                                                .foregroundColor(batteryColor)
+                                            Text("%\(pct)")
+                                                .font(.system(size: 10, weight: .black, design: .monospaced))
+                                                .foregroundColor(.white.opacity(0.92))
+                                                .lineLimit(1)
+                                                .fixedSize(horizontal: true, vertical: false)
+                                        }
+                                        .padding(.horizontal, isSplit ? 6 : 8)
+                                        .padding(.vertical, 4)
+                                        .background(
+                                            Capsule()
+                                                .fill(batteryColor.opacity(0.16))
+                                                .overlay(
+                                                    Capsule()
+                                                        .stroke(batteryColor.opacity(0.35), lineWidth: 1)
+                                                )
+                                        )
+                                        .fixedSize(horizontal: true, vertical: false)
+                                    }
+
                                     VStack(alignment: .trailing, spacing: 1) {
                                         Text(emotion.title)
-                                            .font(.system(size: 15, weight: .black, design: .rounded))
+                                            .font(.system(size: isSplit ? 12 : 15, weight: .black, design: .rounded))
                                             .foregroundColor(.white)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.8)
                                         Text(vm.robot.name.uppercased())
-                                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                            .font(.system(size: isSplit ? 9 : 10, weight: .bold, design: .monospaced))
                                             .foregroundColor(emotion.primary.opacity(0.85))
-                                            .tracking(0.8)
+                                            .tracking(0.6)
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.8)
                                     }
+                                    .fixedSize(horizontal: true, vertical: false)
 
                                     Circle()
                                         .fill(emotion.primary)
-                                        .frame(width: 8, height: 8)
+                                        .frame(width: 7, height: 7)
                                         .shadow(color: emotion.primary, radius: 6)
                                 }
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
+                                .padding(.horizontal, isSplit ? 10 : 14)
+                                .padding(.vertical, isSplit ? 5 : 7)
                                 .background(
                                     Capsule()
                                         .fill(Color.black.opacity(0.36))
@@ -350,20 +398,23 @@ struct GismoFaceView: View {
                                                 .stroke(emotion.primary.opacity(0.28), lineWidth: 1)
                                         )
                                 )
+                                .fixedSize(horizontal: true, vertical: false)
                             }
-                            .padding(.horizontal, 22)
-                            .padding(.top, 16)
+                            .padding(.horizontal, isSplit ? 12 : 22)
+                            .padding(.top, 14)
 
                             Spacer()
 
                             // AI yanıt balonu
                             if vm.showResponse && !vm.aiResponse.isEmpty {
                                 Text(vm.aiResponse)
-                                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                                    .font(.system(size: isSplit ? 14 : 15, weight: .semibold, design: .rounded))
                                     .foregroundColor(.white)
                                     .multilineTextAlignment(.center)
-                                    .padding(.horizontal, 22)
-                                    .padding(.vertical, 13)
+                                    .lineLimit(3)
+                                    .minimumScaleFactor(0.85)
+                                    .padding(.horizontal, isSplit ? 16 : 22)
+                                    .padding(.vertical, isSplit ? 10 : 13)
                                     .background(
                                         RoundedRectangle(cornerRadius: 20, style: .continuous)
                                             .fill(Color.black.opacity(0.62))
@@ -380,7 +431,8 @@ struct GismoFaceView: View {
                                             )
                                             .shadow(color: emotion.primary.opacity(0.22), radius: 14, x: 0, y: 6)
                                     )
-                                    .padding(.horizontal, 24)
+                                    .padding(.horizontal, isSplit ? 14 : 24)
+                                    .padding(.bottom, 6)
                                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                             }
 
@@ -391,7 +443,8 @@ struct GismoFaceView: View {
                                     .foregroundColor(.white.opacity(0.55))
                                     .lineLimit(1)
                                     .truncationMode(.head)
-                                    .padding(.horizontal, 28)
+                                    .padding(.horizontal, isSplit ? 16 : 28)
+                                    .padding(.bottom, 4)
                                     .transition(.opacity)
                             }
 
@@ -403,6 +456,8 @@ struct GismoFaceView: View {
                                         .font(.system(size: 10, weight: .black, design: .monospaced))
                                         .tracking(0.8)
                                         .foregroundColor(.white.opacity(0.7))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                 } else if vm.isSpeaking {
                                     Image(systemName: "waveform")
                                         .font(.system(size: 12, weight: .bold))
@@ -412,17 +467,32 @@ struct GismoFaceView: View {
                                         .font(.system(size: 10, weight: .black, design: .monospaced))
                                         .tracking(0.8)
                                         .foregroundColor(emotion.primary)
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                 } else if vm.permissionDenied {
-                                    Image(systemName: "mic.slash").font(.system(size: 11)).foregroundColor(.red.opacity(0.8))
-                                    Text("MİKROFON İZNİ GEREKLİ")
-                                        .font(.system(size: 10, weight: .black, design: .monospaced))
-                                        .foregroundColor(.red.opacity(0.8))
+                                    Button {
+                                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                                            UIApplication.shared.open(url)
+                                        }
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "mic.slash").font(.system(size: 11)).foregroundColor(.red.opacity(0.85))
+                                            Text("MİKROFON İZNİ • AYARLAR")
+                                                .font(.system(size: 10, weight: .black, design: .monospaced))
+                                                .foregroundColor(.red.opacity(0.85))
+                                                .lineLimit(1)
+                                                .fixedSize(horizontal: true, vertical: false)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
                                 } else {
                                     MicPulseIndicator(isActive: vm.isListening, color: emotion.primary)
                                     Text(vm.isListening ? "DİNLİYOR" : "HAZIRLANIYOR...")
                                         .font(.system(size: 10, weight: .black, design: .monospaced))
                                         .tracking(0.8)
                                         .foregroundColor(.white.opacity(0.6))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
                                 }
                             }
                             .padding(.horizontal, 14)
@@ -435,22 +505,24 @@ struct GismoFaceView: View {
                                             .stroke(Color.white.opacity(0.10), lineWidth: 1)
                                     )
                             )
-                            .padding(.bottom, 16)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.bottom, 14)
                         }
+                        .frame(width: panelW, height: geometry.size.height)
                     }
-                    .frame(width: panelW)
+                    .frame(width: panelW, height: geometry.size.height)
+                    .clipped()
 
                     // ─── Sağ: Kamera Takip Paneli ─────────────────────────
-                    if vm.isTrackingEnabled {
-                        CameraTrackingPanel(vm: vm, emotion: emotion)
-                            .frame(width: geometry.size.width - panelW)
-                            .transition(.asymmetric(
-                                insertion: .move(edge: .trailing).combined(with: .opacity),
-                                removal:   .move(edge: .trailing).combined(with: .opacity)
-                            ))
+                    if isSplit {
+                        CameraTrackingPanel(vm: vm, vision: vm.vision, emotion: emotion)
+                            .frame(width: rightPanelW, height: geometry.size.height)
+                            .clipped()
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
-                .animation(.spring(response: 0.5, dampingFraction: 0.8), value: vm.isTrackingEnabled)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .animation(.spring(response: 0.42, dampingFraction: 0.84), value: vm.isTrackingEnabled)
 
                 // Shutter flaşı — tam ekran
                 if vm.camera.shutterFlash {
@@ -532,6 +604,14 @@ struct GismoFaceView: View {
                     )
                     .transition(.opacity)
                     .zIndex(20)
+                } else if vm.robot.isBatteryDepleted, let pct = vm.robot.clampedBatteryPercent {
+                    LowBatteryLockOverlay(
+                        robotName: vm.robot.name,
+                        batteryPercent: pct,
+                        onClose: { dismiss() }
+                    )
+                    .transition(.opacity)
+                    .zIndex(21)
                 }
             }
         }
@@ -544,10 +624,6 @@ struct GismoFaceView: View {
             }
         }
         .onAppear {
-            guard !aiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                dismiss()
-                return
-            }
             AppOrientation.lock([.landscapeLeft, .landscapeRight])
             pulse = true
             floatPhase = true
@@ -555,8 +631,13 @@ struct GismoFaceView: View {
             vm.onAppear()
         }
         .onChange(of: aiKey) { newValue in
-            if newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                dismiss()
+            if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && aiConsentAccepted {
+                vm.onKeyUpdated()
+            }
+        }
+        .onChange(of: aiConsentAccepted) { accepted in
+            if accepted && !aiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                vm.onKeyUpdated()
             }
         }
         .onDisappear {
@@ -1041,6 +1122,11 @@ private struct ARCameraPreviewView: UIViewRepresentable {
         view.automaticallyUpdatesLighting = false
         view.rendersCameraGrain           = false
         view.rendersMotionBlur            = false
+        view.antialiasingMode             = .none
+        view.preferredFramesPerSecond     = 30
+        view.contentMode                  = .scaleAspectFill
+        view.clipsToBounds                = true
+        view.isUserInteractionEnabled     = false
         view.backgroundColor              = .black
         view.showsStatistics              = false
         return view
@@ -1055,21 +1141,24 @@ private struct ARCameraPreviewView: UIViewRepresentable {
 /// Vision'dan gelen yüz bbox ve vücut iskeleti üzerine overlay çizer.
 private struct CameraTrackingPanel: View {
     @ObservedObject var vm: GismoFaceViewModel
+    @ObservedObject var vision: GismoVisionService
     let emotion: GismoEmotion
 
     @State private var scanOffset: CGFloat = -1   // scan çizgisi (-1 → +1)
     @State private var statusPulse = false
 
     var body: some View {
-        ZStack {
-            // ── Kamera akışı ──────────────────────────────────────────
-            Color.black
+        GeometryReader { panelGeo in
+            ZStack {
+                // ── Kamera akışı (panel sınırlarına kilitli) ──────────────
+                Color.black
 
-            ARCameraPreviewView(session: vm.vision.session)
+                ARCameraPreviewView(session: vision.session)
+                    .frame(width: panelGeo.size.width, height: panelGeo.size.height)
+                    .clipped()
 
-            // ── Scan çizgisi animasyonu ───────────────────────────────
-            GeometryReader { geo in
-                let lineY = geo.size.height * ((scanOffset + 1) / 2.0)
+                // ── Scan çizgisi animasyonu ───────────────────────────────
+                let lineY = panelGeo.size.height * ((scanOffset + 1) / 2.0)
                 Rectangle()
                     .fill(
                         LinearGradient(
@@ -1077,18 +1166,16 @@ private struct CameraTrackingPanel: View {
                             startPoint: .leading, endPoint: .trailing
                         )
                     )
-                    .frame(height: 2)
-                    .offset(y: lineY)
-            }
-            .allowsHitTesting(false)
+                    .frame(width: panelGeo.size.width, height: 2)
+                    .position(x: panelGeo.size.width / 2, y: lineY)
+                    .allowsHitTesting(false)
 
-            // ── Yüz konumu göstergesi (ARKit projectPoint ile doğru koordinat) ─
-            if let facePos = vm.vision.faceScreenPosition {
-                GeometryReader { geo in
-                    let cx = facePos.x * geo.size.width
-                    let cy = facePos.y * geo.size.height
-                    // Kutu boyutu: panel yüksekliğinin ~%40'ı
-                    let boxH: CGFloat = geo.size.height * 0.40
+                // ── Yüz konumu göstergesi (ARKit projectPoint ile doğru koordinat) ─
+                if let facePos = vision.faceScreenPosition {
+                    let cx = facePos.x * panelGeo.size.width
+                    let cy = facePos.y * panelGeo.size.height
+                    // Kutu boyutu: panel yüksekliğinin ~%38'i
+                    let boxH: CGFloat = panelGeo.size.height * 0.38
                     let boxW: CGFloat = boxH * 0.78  // yüz ortalama en/boy oranı
                     let bx = cx - boxW / 2
                     let by = cy - boxH / 2
@@ -1102,140 +1189,152 @@ private struct CameraTrackingPanel: View {
                             .shadow(color: emotion.primary.opacity(0.9), radius: 10)
                             .position(x: cx, y: cy)
                     }
+                    .allowsHitTesting(false)
                 }
-                .allowsHitTesting(false)
-            }
 
-            // ── Vücut iskeleti göstergesi (yüz yoksa) ────────────────
-            if vm.vision.isBodyDetected && !vm.vision.isFaceDetected {
-                GeometryReader { geo in
-                    let cx = ((vm.vision.bodyOffset.x / 2.0) + 0.5) * geo.size.width
+                // ── Vücut iskeleti göstergesi (yüz yoksa) ────────────────
+                if vision.isBodyDetected && !vision.isFaceDetected {
+                    let cx = ((vision.bodyOffset.x / 2.0) + 0.5) * panelGeo.size.width
                     VStack(spacing: 5) {
                         Image(systemName: "figure.stand")
-                            .font(.system(size: 32, weight: .bold))
+                            .font(.system(size: 30, weight: .bold))
                             .foregroundColor(emotion.secondary)
                             .shadow(color: emotion.secondary.opacity(0.9), radius: 12)
                         Text("BODY")
                             .font(.system(size: 9, weight: .black, design: .monospaced))
                             .foregroundColor(emotion.secondary.opacity(0.85))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
-                    .position(x: cx, y: geo.size.height * 0.5)
+                    .position(x: cx, y: panelGeo.size.height * 0.5)
+                    .allowsHitTesting(false)
                 }
-                .allowsHitTesting(false)
-            }
 
-            // ── UI overlay (durum + motor) ────────────────────────────
-            VStack(spacing: 0) {
+                // ── UI overlay (durum + motor) ────────────────────────────
+                VStack(spacing: 0) {
 
-                // Üst durum bandı
-                HStack(spacing: 8) {
-                    HStack(spacing: 5) {
-                        let detected = vm.vision.isFaceDetected || vm.vision.isBodyDetected
-                        Circle()
-                            .fill(
-                                vm.vision.isFaceDetected  ? emotion.primary  :
-                                vm.vision.isBodyDetected  ? emotion.secondary :
-                                Color.gray.opacity(0.4)
+                    // Üst durum bandı
+                    HStack(spacing: 6) {
+                        HStack(spacing: 5) {
+                            let detected = vision.isFaceDetected || vision.isBodyDetected
+                            Circle()
+                                .fill(
+                                    vision.isFaceDetected  ? emotion.primary  :
+                                    vision.isBodyDetected  ? emotion.secondary :
+                                    Color.gray.opacity(0.4)
+                                )
+                                .frame(width: 7, height: 7)
+                                .shadow(color: detected ? emotion.primary.opacity(0.9) : .clear, radius: 5)
+                                .scaleEffect(statusPulse && detected ? 1.35 : 1.0)
+                                .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: statusPulse)
+                            Text(
+                                vision.isFaceDetected ? "YÜZ ALGILANDI" :
+                                vision.isBodyDetected ? "VÜCUT ALGILANDI" :
+                                "TARANIYOR..."
                             )
-                            .frame(width: 7, height: 7)
-                            .shadow(color: detected ? emotion.primary.opacity(0.9) : .clear, radius: 5)
-                            .scaleEffect(statusPulse && detected ? 1.35 : 1.0)
-                            .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: statusPulse)
-                        Text(
-                            vm.vision.isFaceDetected ? "YÜZ ALGILANDI" :
-                            vm.vision.isBodyDetected ? "VÜCUT ALGILANDI" :
-                            "TARANIYOR..."
+                            .font(.system(size: 10, weight: .black, design: .monospaced))
+                            .foregroundColor(.white.opacity(0.9))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(Color.black.opacity(0.62))
+                                .overlay(Capsule().stroke(emotion.primary.opacity(0.25), lineWidth: 1))
                         )
-                        .font(.system(size: 10, weight: .black, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.9))
+                        .fixedSize(horizontal: true, vertical: false)
+
+                        Spacer(minLength: 4)
+
+                        Text("◉ LIVE")
+                            .font(.system(size: 9, weight: .black, design: .monospaced))
+                            .foregroundColor(emotion.primary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(emotion.primary.opacity(0.12))
+                                    .overlay(RoundedRectangle(cornerRadius: 4)
+                                        .stroke(emotion.primary.opacity(0.4), lineWidth: 1))
+                            )
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(
-                        Capsule()
-                            .fill(Color.black.opacity(0.62))
-                            .overlay(Capsule().stroke(emotion.primary.opacity(0.25), lineWidth: 1))
-                    )
+                    .padding(.horizontal, 12)
+                    .padding(.top, 14)
 
                     Spacer()
 
-                    Text("◉ LIVE")
-                        .font(.system(size: 9, weight: .black, design: .monospaced))
-                        .foregroundColor(emotion.primary)
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(emotion.primary.opacity(0.12))
-                                .overlay(RoundedRectangle(cornerRadius: 4)
-                                    .stroke(emotion.primary.opacity(0.4), lineWidth: 1))
-                        )
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 14)
+                    // Alt motor komut göstergesi
+                    HStack(spacing: 20) {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 17, weight: .black))
+                            .foregroundColor(vm.currentTrackingCommand == .right
+                                             ? emotion.primary : .white.opacity(0.15))
+                            .shadow(color: vm.currentTrackingCommand == .right
+                                    ? emotion.primary : .clear, radius: 12)
+                            .scaleEffect(vm.currentTrackingCommand == .right ? 1.35 : 1.0)
+                            .animation(.spring(response: 0.2, dampingFraction: 0.55), value: vm.currentTrackingCommand)
 
-                Spacer()
+                        VStack(spacing: 3) {
+                            Image(systemName: vm.currentTrackingCommand == .stop
+                                  ? "dot.radiowaves.left.and.right"
+                                  : "arrow.triangle.2.circlepath")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(emotion.primary.opacity(
+                                    vm.currentTrackingCommand == .stop ? 0.5 : 1.0
+                                ))
+                            Text(vm.currentTrackingCommand == .stop ? "MERKEZİ" : "TAKİP")
+                                .font(.system(size: 8, weight: .black, design: .monospaced))
+                                .foregroundColor(.white.opacity(0.45))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        .animation(.easeInOut(duration: 0.15), value: vm.currentTrackingCommand)
 
-                // Alt motor komut göstergesi
-                HStack(spacing: 22) {
-                    Image(systemName: "arrow.left")
-                        .font(.system(size: 18, weight: .black))
-                        .foregroundColor(vm.currentTrackingCommand == .right
-                                         ? emotion.primary : .white.opacity(0.15))
-                        .shadow(color: vm.currentTrackingCommand == .right
-                                ? emotion.primary : .clear, radius: 12)
-                        .scaleEffect(vm.currentTrackingCommand == .right ? 1.4 : 1.0)
-                        .animation(.spring(response: 0.2, dampingFraction: 0.55), value: vm.currentTrackingCommand)
-
-                    VStack(spacing: 3) {
-                        Image(systemName: vm.currentTrackingCommand == .stop
-                              ? "dot.radiowaves.left.and.right"
-                              : "arrow.triangle.2.circlepath")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundColor(emotion.primary.opacity(
-                                vm.currentTrackingCommand == .stop ? 0.5 : 1.0
-                            ))
-                        Text(vm.currentTrackingCommand == .stop ? "MERKEZİ" : "TAKİP")
-                            .font(.system(size: 8, weight: .black, design: .monospaced))
-                            .foregroundColor(.white.opacity(0.45))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 17, weight: .black))
+                            .foregroundColor(vm.currentTrackingCommand == .left
+                                             ? emotion.primary : .white.opacity(0.15))
+                            .shadow(color: vm.currentTrackingCommand == .left
+                                    ? emotion.primary : .clear, radius: 12)
+                            .scaleEffect(vm.currentTrackingCommand == .left ? 1.35 : 1.0)
+                            .animation(.spring(response: 0.2, dampingFraction: 0.55), value: vm.currentTrackingCommand)
                     }
-                    .animation(.easeInOut(duration: 0.15), value: vm.currentTrackingCommand)
-
-                    Image(systemName: "arrow.right")
-                        .font(.system(size: 18, weight: .black))
-                        .foregroundColor(vm.currentTrackingCommand == .left
-                                         ? emotion.primary : .white.opacity(0.15))
-                        .shadow(color: vm.currentTrackingCommand == .left
-                                ? emotion.primary : .clear, radius: 12)
-                        .scaleEffect(vm.currentTrackingCommand == .left ? 1.4 : 1.0)
-                        .animation(.spring(response: 0.2, dampingFraction: 0.55), value: vm.currentTrackingCommand)
-                }
-                .padding(.vertical, 11)
-                .padding(.horizontal, 22)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.black.opacity(0.68))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .stroke(emotion.primary.opacity(0.22), lineWidth: 1)
-                        )
-                )
-                .shadow(color: emotion.primary.opacity(0.18), radius: 14)
-                .padding(.bottom, 18)
-            }
-
-            // Sol kenar neon çizgisi (yüz paneli ile birleşim noktası)
-            HStack {
-                Rectangle()
-                    .fill(
-                        LinearGradient(
-                            colors: [emotion.primary.opacity(0.95), emotion.secondary.opacity(0.3)],
-                            startPoint: .top, endPoint: .bottom
-                        )
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 20)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.black.opacity(0.68))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(emotion.primary.opacity(0.22), lineWidth: 1)
+                            )
                     )
-                    .frame(width: 2)
-                Spacer()
+                    .shadow(color: emotion.primary.opacity(0.18), radius: 14)
+                    .padding(.bottom, 14)
+                }
+                .frame(width: panelGeo.size.width, height: panelGeo.size.height)
+
+                // Sol kenar neon çizgisi (yüz paneli ile birleşim noktası)
+                HStack {
+                    Rectangle()
+                        .fill(
+                            LinearGradient(
+                                colors: [emotion.primary.opacity(0.95), emotion.secondary.opacity(0.3)],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        )
+                        .frame(width: 2)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
             }
-            .allowsHitTesting(false)
+            .frame(width: panelGeo.size.width, height: panelGeo.size.height)
+            .clipped()
         }
         .onAppear {
             withAnimation(.linear(duration: 2.4).repeatForever(autoreverses: true)) {
@@ -1304,6 +1403,7 @@ struct IntegrationsView: View {
     @State private var showSMSLogin = false
 
     @AppStorage(AIKeyStore.storageKey) private var customGeminiApiKey: String = ""
+    @AppStorage(AIKeyStore.consentStorageKey) private var aiConsentAccepted: Bool = false
     @State private var showGeminiKeyPrompt = false
     
     var body: some View {
@@ -1330,7 +1430,7 @@ struct IntegrationsView: View {
                                 .font(.system(size: 28, weight: .black, design: .rounded))
                                 .foregroundColor(.white)
                             
-                            Text("Robotunu yetkilendirerek telefonunun kamerası, rehberi, takvimi, alarmları, sağlık ve konum verileriyle; ayrıca e-posta, Google Drive ve Google Fotoğraflar'ınla senin adına çalışmasını sağlayabilirsin.")
+                            Text("Robotunu yetkilendirerek telefonunun kamerası, rehberi, takvimi, alarmları, aktivite ve konum verileriyle; ayrıca e-posta, Google Drive ve Google Fotoğraflar'ınla senin adına çalışmasını sağlayabilirsin.")
                                 .font(.system(size: 14, weight: .medium, design: .rounded))
                                 .foregroundColor(.gSubtext)
                                 .lineSpacing(4)
@@ -1559,7 +1659,7 @@ struct IntegrationsView: View {
                         )
                         .padding(.horizontal, 20)
 
-                        // Yapay Zeka Anahtarı Card (yüz modu için zorunlu)
+                        // Erişim Anahtarı Card
                         Button {
                             showGeminiKeyPrompt = true
                         } label: {
@@ -1572,16 +1672,16 @@ struct IntegrationsView: View {
                                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                                 .stroke(Color.gAccent.opacity(0.4), lineWidth: 1)
                                         )
-                                    Image(systemName: "waveform.badge.magnifyingglass")
+                                    Image(systemName: "key.fill")
                                         .font(.system(size: 18, weight: .bold))
                                         .foregroundColor(.gAccent2)
                                 }
 
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(customGeminiApiKey.isEmpty ? "Yapay Zeka Anahtarı" : "Yapay Zeka Anahtarı Aktif")
+                                    Text((customGeminiApiKey.isEmpty || !aiConsentAccepted) ? "Erişim Anahtarı" : "Erişim Anahtarı Aktif")
                                         .font(.system(size: 15, weight: .bold, design: .rounded))
                                         .foregroundColor(.white)
-                                    Text(customGeminiApiKey.isEmpty ? "Yüz modu için gerekli • Girmek için dokun" : "Yüz modu kullanıma hazır • •••• \(String(customGeminiApiKey.suffix(4)))")
+                                    Text((customGeminiApiKey.isEmpty || !aiConsentAccepted) ? "Sesli konuşma için Erişim Anahtarı tanımlayın" : "Aktif • •••• \(String(customGeminiApiKey.suffix(4)))")
                                         .font(.system(size: 12, weight: .medium))
                                         .foregroundColor(.gSubtext)
                                 }

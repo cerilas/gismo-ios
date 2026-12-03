@@ -42,18 +42,21 @@ final class GismoCameraService: NSObject, ObservableObject {
         isCapturing = true
         defer { isCapturing = false }
 
-        // 1. Sol göz lens'e dönüşsün
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.65)) { lensMode = true }
-        try? await Task.sleep(for: .milliseconds(600))
+        // 1. Sadece gerçek fotoğraf çekiminde (saveToGallery == true) sol göz lens'e dönüşsün
+        if saveToGallery {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.65)) { lensMode = true }
+            try? await Task.sleep(for: .milliseconds(600))
+        }
 
         // Session kur
         setupSession()
 
         // Session başlat (background thread)
+        let warmupDelay = saveToGallery ? 0.6 : 0.25
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             DispatchQueue.global(qos: .userInitiated).async {
                 self.session.startRunning()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + warmupDelay) {
                     cont.resume()
                 }
             }
@@ -81,8 +84,15 @@ final class GismoCameraService: NSObject, ObservableObject {
         DispatchQueue.global().async { self.session.stopRunning() }
 
         guard let image else {
-            withAnimation { lensMode = false }
+            if saveToGallery {
+                withAnimation { lensMode = false }
+            }
             return nil
+        }
+
+        // Analiz çekiminde (saveToGallery == false) flaş, lens animasyonu veya önizleme GÖSTERME
+        guard saveToGallery else {
+            return image
         }
 
         // 2. Shutter flaşı
@@ -99,18 +109,14 @@ final class GismoCameraService: NSObject, ObservableObject {
         showPreview   = true
 
         // Galeriye kaydet
-        if !saveToGallery {
-            // Yalnızca analiz amaçlı çekim — galeriye kaydetme
+        if let jpeg = image.jpegData(compressionQuality: 0.88) {
+            Self.cacheLastCapturedPhoto(jpeg)
+        }
+        if photoOK {
+            await Self.saveToPhotoLibrary(image)
         } else {
-            if let jpeg = image.jpegData(compressionQuality: 0.88) {
-                Self.cacheLastCapturedPhoto(jpeg)
-            }
-            if photoOK {
-                await Self.saveToPhotoLibrary(image)
-            } else {
-                // İzin durumu belirsizse fallback olarak dene
-                UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
-            }
+            // İzin durumu belirsizse fallback olarak dene
+            UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil)
         }
 
         // 3 sn sonra kapat

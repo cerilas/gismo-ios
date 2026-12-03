@@ -35,9 +35,9 @@ struct FaceTrackingTuning {
     var maxPulseMs: Double = 150
     /// Hesaplanan düzeltmenin uygulanan oranı (<1 → aşmadan yaklaş)
     var aggressiveness: Double = 0.75
-    /// Başlangıç tahminleri (çalışırken otomatik uyarlanır)
-    var initialGainPerMs: Double = 0.005   // 1 ms darbe başına x değişimi
-    var initialDeadMs: Double = 14         // motorun harekete geçmesi için gereken süre
+    /// Başlangıç tahminleri (46.5mm tekerlek, 50 RPM motorlar, ~8.0ms/derece dönüşe göre kalibre; çalışırken otomatik uyarlanır)
+    var initialGainPerMs: Double = 0.0038  // 1 ms darbe başına x değişimi (~65° FOV / 8.0ms/°)
+    var initialDeadMs: Double = 16         // 50 RPM DC redüktörlü motor + sarhoş tekerlek kalkış ölü süresi
     /// Kararda kullanılan medyan penceresi (sn) ve minimum örnek sayısı
     var medianWindow: Double = 0.12
     var minSamples: Int = 4

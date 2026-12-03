@@ -223,6 +223,8 @@ private struct RobotDTO: Decodable {
     let lastIP: String?
     let isOnline: Bool
     let lastSeen: String?
+    let batteryPercent: Int?
+    let batteryVoltage: Double?
 
     fileprivate enum CodingKeys: String, CodingKey {
         case id
@@ -239,6 +241,10 @@ private struct RobotDTO: Decodable {
         case online
         case lastSeen
         case last_seen
+        case batteryPercent
+        case battery_percent
+        case batteryVoltage
+        case battery_voltage
     }
 
     init(from decoder: Decoder) throws {
@@ -258,6 +264,8 @@ private struct RobotDTO: Decodable {
             CodingKeys.online
         ]) ?? false
         lastSeen = try container.firstString(for: [CodingKeys.lastSeen, CodingKeys.last_seen])
+        batteryPercent = try container.firstInt(for: [CodingKeys.batteryPercent, CodingKeys.battery_percent])
+        batteryVoltage = try container.firstDouble(for: [CodingKeys.batteryVoltage, CodingKeys.battery_voltage])
     }
 
     func toRobot() -> Robot {
@@ -266,12 +274,45 @@ private struct RobotDTO: Decodable {
             name: name,
             ipAddress: lastIP,
             lastSeen: nil,
-            isOnline: isOnline
+            isOnline: isOnline,
+            batteryPercent: batteryPercent,
+            batteryVoltage: batteryVoltage
         )
     }
 }
 
 private extension KeyedDecodingContainer where Key == RobotDTO.CodingKeys {
+    func firstInt(for keys: [Key]) throws -> Int? {
+        for key in keys {
+            if let value = try? decodeIfPresent(Int.self, forKey: key) {
+                return value
+            }
+            if let value = try? decodeIfPresent(Double.self, forKey: key) {
+                return Int(value.rounded())
+            }
+            if let value = try? decodeIfPresent(String.self, forKey: key),
+               let parsed = Double(value.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                return Int(parsed.rounded())
+            }
+        }
+        return nil
+    }
+
+    func firstDouble(for keys: [Key]) throws -> Double? {
+        for key in keys {
+            if let value = try? decodeIfPresent(Double.self, forKey: key) {
+                return value
+            }
+            if let value = try? decodeIfPresent(Int.self, forKey: key) {
+                return Double(value)
+            }
+            if let value = try? decodeIfPresent(String.self, forKey: key),
+               let parsed = Double(value.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                return parsed
+            }
+        }
+        return nil
+    }
     func firstString(for keys: [Key]) throws -> String? {
         for key in keys {
             if let value = try? decodeIfPresent(String.self, forKey: key) {

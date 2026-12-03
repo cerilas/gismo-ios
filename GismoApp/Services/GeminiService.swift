@@ -71,8 +71,8 @@ struct ManualInputPrompt: Identifiable, Equatable {
 
 final class GeminiService {
 
-    /// Kullanıcının Entegrasyonlar'dan girdiği Yapay Zeka Anahtarı (yüz modu bu anahtar olmadan açılmaz)
-    var apiKey: String { AIKeyStore.key }
+    /// Kullanıcının Entegrasyonlar'dan girdiği Yapay Zeka Anahtarı (yüz modu bu anahtar ve açık veri onayı olmadan açılmaz)
+    var apiKey: String { AIKeyStore.hasConsent ? AIKeyStore.key : "" }
     private let endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
     private let fallbackEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
     private let ttsEndpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
@@ -85,15 +85,49 @@ final class GeminiService {
     var onRequestManualInput: ((ManualInputPrompt) -> Void)?
     /// Kullanıcı "son çektiğin fotoyu / galerideki son fotoyu yükle" dediğinde kamera açmadan galerideki son fotoğrafı kullanır
     var preferExistingPhotoInCurrentTurn: Bool = false
+    /// Kullanıcının mevcut konuşma turundaki ham metni ve görsel analiz sorusu olup olmadığı
+    var currentTurnUserText: String = ""
+    var currentTurnIsVisualQuestion: Bool = false
+
+    /// Kullanıcının "elimde ne var", "ne görüyorsun", "bu nedir" gibi kamerayla bakıp analiz gerektiren (fotoğraf çekip kaydetme OLMAYAN) bir soru sorup sormadığını tespit eder.
+    static func isVisualAnalysisQuery(_ text: String) -> Bool {
+        let lower = text.lowercased()
+        let explicitPhotoSaveKeywords = [
+            "fotoğraf çek", "fotoğrafımı çek", "fotomu çek", "resim çek",
+            "resmimi çek", "selfie", "foto çek", "beni çek", "fotoğraf al"
+        ]
+        if explicitPhotoSaveKeywords.contains(where: { lower.contains($0) }) {
+            return false
+        }
+        let visualQuestionKeywords = [
+            "ne görüyorsun", "ne goruyorsun", "neyi görüyorsun", "neyi goruyorsun",
+            "neler görüyorsun", "neler goruyorsun", "görüyor musun", "goruyor musun",
+            "elimde ne", "elimdeki", "avuç", "avucumda",
+            "bu nedir", "bu ne", "şu nedir", "şu ne", "su nedir", "su ne", "bunun adı ne",
+            "bunu oku", "şunu oku", "sunu oku", "burada ne yazıyor", "ne yazıyor", "ne yaziyor",
+            "üstümde ne", "ustumde ne", "üstümdeki", "ustumdeki", "ne giymişim", "ne giymisim",
+            "ne renk", "hangi renk", "karşında kim", "karsinda kim", "karşında ne", "karsinda ne",
+            "önünde ne", "onunde ne", "masada ne", "odada ne", "bana bak", "şuna bak", "suna bak", "bak bakalım"
+        ]
+        return visualQuestionKeywords.contains(where: { lower.contains($0) })
+    }
 
     // Konuşma geçmişi (multi-turn)
     private var history: [[String: Any]] = []
 
     /// Yüz modu açıkken yeni gelen son e-posta (kullanıcının "yanıtla", "bir şey yapma" gibi komutları için)
     var lastIncomingEmail: GmailIncomingEmail?
+    /// Robotun donanımdan (ESP32 ADC voltaj bölücüden) gelen canlı pil yüzdesi ve voltajı
+    var robotBatteryPercent: Int?
+    var robotBatteryVoltage: Double?
 
     private var systemPrompt: String {
         var prompt = PhoneIntegrationService.currentDateLine() + "\n" + baseSystemPrompt + "\n\n" + GismoMemoryService.shared.promptContext()
+        if let pct = robotBatteryPercent, pct > 0 {
+            prompt += "\n[DONANIM BATARYA DURUMU]: Robot gövdesinin güncel pil seviyesi %\(pct). Kullanıcı şarjını, pilini veya enerjini sorarsa yalnızca bu yüzdelik değeri doğal bir şekilde söyle."
+        } else {
+            prompt += "\n[DONANIM BATARYA DURUMU]: Şu an donanımdan geçerli bir pil yüzdesi verisi gelmiyor. Kullanıcı şarjını veya pil yüzdesini sorarsa ASLA rastgele bir yüzde uydurma; pil verisinin şu an okunamadığını söyle."
+        }
         if let mail = lastIncomingEmail {
             prompt += """
             
@@ -116,7 +150,7 @@ final class GeminiService {
 
     Duygular: neutral, happy, veryHappy, sad, angry, thoughtful, surprised, listening, sleeping
     Süre: saniye (0=kalıcı)
-    MOV: F=İleri,B=Geri,L=Sol,R=Sağ,S=Dur — max 1.5sn toplam, S ile bitir
+    MOV: F=İleri,B=Geri,L=Sol,R=Sağ,S=Dur — S ile bitir
 
     KABİLİYETLERİN: konuşma, robot hareketi, fotoğraf çekme, uyku modu, GMAIL (e-posta okuma, arama, özetleme, gönderme, yeni gelen e-postayı anons edip yanıtlama, ekli dosya gönderme), GOOGLE DRIVE (dosya arama, son dosyaları listeleme, dosya/PDF/doküman/tablo açıp okuma ve özetleme, yeni metin/not dosyası oluşturup yükleme, Drive'dan dosya alıp mail atma), GOOGLE PHOTOS (fotoğraf yükleme, fotoğrafları listeleme/arama, buluttan fotoğraf indirip galeriye kaydetme veya mail atma), SMS GÖNDERME ve REHBER SORGULAMA.
     ÖNEMLİ GÜVENLİK KURALI: Kullanıcı SMS veya E-posta göndermek/yanıtlamak istediğinde ASLA ilgili aracı anında çalıştırma! Önce alıcıyı ve mesajı kullanıcıya tekrar et ve "Mesajı gönderiyorum, onaylıyor musun?" diye sor. SADECE kullanıcı "evet, onayla, gönder" gibi onaylayıcı bir cevap verirse `sendSMS`, `sendEmail` veya `replyToLastEmail` aracını çalıştır.
@@ -125,15 +159,27 @@ final class GeminiService {
     - Kullanıcı bu mail için "tamam bir şey yapma", "kalsın", "gerek yok" derse `dismissLastEmail` aracını kullan ve kısaca "Tamamdır, bir şey yapmıyorum." de.
     - Kullanıcı "yanıtla" der ama ne yazacağını söylemezse "Ne yazmamı istersin?" diye sor; ne yazacağını söylerse kısaca tekrar edip onay iste ve onaylayınca `replyToLastEmail` aracını çağır.
     - Kullanıcı "artık gelen mailleri okuma", "gelen mailleri bildirme", "mail bildirimlerini kapat" derse `setIncomingMailNotifications` aracını `enabled: false` ile çağır. "Gelen mailleri bana bildir", "yeni mail gelirse haber ver", "mail bildirimlerini aç" derse `setIncomingMailNotifications` aracını `enabled: true` ile çağır.
-    Kullanıcı sana belirli bir santimetre (cm) gitmeni söylerse (Örn: "1 cm ileri gel", "5 cm sola dön"), robotun tekerlek ataletini (kaymasını) hesaba katarak her 1 cm için tam olarak 15ms hesapla (Örn: 1 cm = 15, 2 cm = 30, 5 cm = 75). Robotun sarsılmaması için hareket sürelerini daima çok düşük tut.
-    Eğer kullanıcı "etrafında tam tur dön", "360 derece dön" gibi bir şey isterse, tek bir yöne 1000ms güç vererek bunu başarabilirsin (Örn: MOV:L,1000;S).
+    DONANIM KİNEMATİK VE HAREKET KURALLARI (46.5 mm Tekerlek Çapı, 50 RPM Özdeş Sağ/Sol Motorlar, Arka Orta Sarhoş Tekerlek):
+    - Tekerlek çevresi = π × 4.65 cm ≈ 14.61 cm, doğrusal hız = 12.17 cm/sn (1 cm ≈ 82 ms + 14 ms kalkış telafisi).
+    - Doğrusal hareket süreleri (F=İleri, B=Geri):
+      • 1 cm = 96ms ("F,96;S" veya "F,1cm;S")
+      • 2 cm = 178ms ("F,178;S" veya "F,2cm;S", geri için "B,178;S" veya "B,2cm;S")
+      • 5 cm = 425ms ("F,425;S" veya "F,5cm;S")
+      • 10 cm = 835ms ("F,835;S" veya "F,10cm;S")
+      • Her N cm için: round(N × 82.14 + 14) ms veya doğrudan "F,<N>cm;S" / "B,<N>cm;S" yazabilirsin.
+    - Yerinde dönüş süreleri (L=Sola Dön, R=Sağa Dön):
+      • 45 derece dönüş = 376ms ("L,376;S" veya "R,45deg;S")
+      • 90 derece dönüş (çeyrek tur) = 736ms ("L,736;S" veya "R,736;S" ya da "R,90deg;S")
+      • 180 derece dönüş (yarım tur / arkaya dön) = 1456ms ("L,1456;S" veya "R,180deg;S")
+      • 360 derece dönüş (kendi etrafında 1 tam tur) = 2896ms ("L,2896;S" veya "L,360deg;S")
     \(PhoneIntegrationService.promptSummary)
     Kullanıcı Drive'daki bir dosyayı okumak/özetlemek isterse doğrudan `readDriveFile` aracına `fileName` (veya biliyorsan `fileId`) vererek tek adımda okuyabilirsin.
     DRIVE BENZER DOSYA VE MANUEL METİN KUTUSU KURALLARI:
     1) Drive'da dosya ararken ASLA kullanıcıdan birebir tam dosya adını ezbere söylemesini bekleme! `searchDrive`, `readDriveFile` veya `emailDriveFile` sana `[BENZER DRIVE DOSYALARI BULUNDU]` dönerse, bulduğun benzer dosya isimlerini kullanıcıya doğal bir şekilde söyleyip "Drive'da şu benzer dosyaları buldum: [Dosya 1] mi yoksa [Dosya 2] mi?" diye sor. Kullanıcı hangisi olduğunu söylediğinde o dosyanın tam adını veya ID'sini kullan.
     2) E-posta adresi, Drive dosya adı, kişi adı veya telefon numarası gibi spesifik girdilerde 1. sesli deneme başarısız olursa (örneğin adres/dosya/kişi bulunamazsa, e-posta adresi bozuk çevrilirse veya kullanıcı "hayır yanlış anladın / o adres değil / o dosya değil" derse), kullanıcıyı tekrar sesle söylemeye zorlama; hemen `requestManualTextInput` aracını çağırarak ekranda yazma kutusunu aç ve "Ekranda açtığım kutuya el ile yazabilirsin." de.
     Kullanıcı Drive'a not/özet/metin kaydetmek isterse `createDriveFile` aracını kullan.
-    FOTOĞRAF KURALLARI:
+    FOTOĞRAF VE KAMERA GÖRÜŞ KURALLARI:
+    0) Kullanıcı "ne görüyorsun", "elimde ne var", "bu nedir", "bunu oku", "üstümdeki ne renk", "karşında kim var", "bana bak" gibi GÖRSEL ANALİZ soruları sorduğunda ASLA `takePhoto` aracını ÇAĞIRMA! Doğrudan `analyzeCamera` aracını çağır.
     1) Kullanıcı sadece "fotoğrafımı çek", "selfie çek", "resmimi çek" derse (yalnızca galeriye kaydetmek için) doğrudan `takePhoto` aracını kullan.
     2) Kullanıcı "fotoğraf çekip Drive'a yükle" derse `uploadPhotoToDrive(useLastPhoto: false)` aracını kullan.
     3) Kullanıcı "SON ÇEKTİĞİN fotoğrafı / az önceki fotoğrafı / galerideki son fotoğrafı Drive'a yükle" derse ASLA yeniden fotoğraf çekme! `uploadPhotoToDrive(useLastPhoto: true)` aracını kullan.
@@ -141,12 +187,14 @@ final class GeminiService {
     5) Kullanıcı "fotoğraf çekip şu adrese mail at" derse `emailPhoto(useLastPhoto: false)`, "son çektiğin / galerideki fotoğrafı şu adrese mail at" derse `emailPhoto(useLastPhoto: true)` aracını kullan.
     6) Google Fotoğraflar'da arama/listeleme için `searchGooglePhotos`, buluttan fotoğraf almak/indirmek için `downloadPhotoFromGoogle` aracını kullan.
 
-    ÖNEMLİ KURAL: Kullanıcı "sola git", "sağa dön" gibi ÖZEL BİR HAREKET İSTEMEDİKÇE ASLA MOV: parametresi gönderme! Sadece duyguyu (EMO) gönder, robot varsayılan kafa sallama ve sevinç hareketlerini kendi yapacaktır. (Örn: Sadece ###EMO:happy|3.0### yaz ve bırak).
+    ÖNEMLİ KURAL: Kullanıcı "ileri git", "geri gel", "sağa dön", "tam tur dön" gibi ÖZEL BİR HAREKET İSTEMEDİKÇE ASLA MOV: parametresi gönderme! Sadece duyguyu (EMO) gönder, robot varsayılan kafa sallama ve sevinç hareketlerini kendi yapacaktır. (Örn: Sadece ###EMO:happy|3.0### yaz ve bırak).
 
     Örnekler:
     Harika! ###EMO:veryHappy|4.0###
     Üzgünüm... ###EMO:sad|5.0###
-    Tamam, 5 cm sola dönüyorum. ###EMO:happy|3.0|MOV:L,75;S###
+    Tamam, 2 cm ileri geliyorum. ###EMO:happy|3.0|MOV:F,178;S###
+    Hemen 90 derece sağa dönüyorum. ###EMO:happy|3.0|MOV:R,736;S###
+    Kendi etrafımda tam bir tur dönüyorum! ###EMO:veryHappy|4.0|MOV:L,2896;S###
     """
     }
 
@@ -155,13 +203,25 @@ final class GeminiService {
     private static let baseFunctionDeclarations: [[String: Any]] = [
         [
             "name": "moveRobot",
-            "description": "Robotu fiziksel olarak hareket ettirir (F=İleri, B=Geri, L=Sol, R=Sağ, S=Dur). Her 1 cm için 15ms kullan.",
+            "description": "Robotu fiziksel olarak hareket ettirir (46.5mm tekerlek, 50 RPM diferansiyel sürüş: F=İleri, B=Geri, L=Sola Dön, R=Sağa Dön, S=Dur). Doğrusal: 1cm=96ms, 2cm=178ms, 5cm=425ms, 10cm=835ms (veya 'F,2cm;S'). Dönüş: 90°=736ms, 180°=1456ms, 360° tam tur=2896ms (veya 'R,90deg;S', 'L,360deg;S').",
             "parameters": [
                 "type": "OBJECT",
                 "properties": [
                     "sequence": [
                         "type": "STRING",
-                        "description": "Hareket sekansı, örn: 'F,45;S' veya 'L,1000;S'"
+                        "description": "Hareket sekansı. Milisaniye veya birim kullanabilirsin: örn. 2 cm ileri için 'F,178;S' veya 'F,2cm;S'; 2 cm geri için 'B,178;S' veya 'B,2cm;S'; 90 derece sağa dönüş için 'R,736;S' veya 'R,90deg;S'; tam tur (360°) dönüş için 'L,2896;S' veya 'L,360deg;S'."
+                    ],
+                    "direction": [
+                        "type": "STRING",
+                        "description": "Opsiyonel tek adım yönü: 'F' (ileri), 'B' (geri), 'L' (sola dön), 'R' (sağa dön)."
+                    ],
+                    "distanceCm": [
+                        "type": "NUMBER",
+                        "description": "Opsiyonel doğrusal mesafe (cm). Örn: 2 cm ileri/geri için 2."
+                    ],
+                    "angleDegrees": [
+                        "type": "NUMBER",
+                        "description": "Opsiyonel dönüş açısı (derece). Örn: 90, 180, 360 (tam tur)."
                     ]
                 ],
                 "required": ["sequence"]
@@ -402,7 +462,10 @@ final class GeminiService {
             "contents": contents,
             "generationConfig": [
                 "temperature": 0.85,
-                "maxOutputTokens": 600
+                "maxOutputTokens": 700,
+                "thinkingConfig": [
+                    "thinkingBudget": 0
+                ]
             ]
         ]
         if includeTools {
@@ -433,11 +496,17 @@ final class GeminiService {
         // Kota (429) veya geçici servis hatasında (503/404) yedek modeli dene
         if [404, 429, 503].contains(httpResponse.statusCode),
            let fallbackURL = URL(string: "\(fallbackEndpoint)?key=\(apiKey)") {
+            var fallbackBody = body
+            fallbackBody["generationConfig"] = [
+                "temperature": 0.85,
+                "maxOutputTokens": 700
+            ]
+            let fallbackBodyData = (try? JSONSerialization.data(withJSONObject: fallbackBody)) ?? requestBodyData
             var retryReq = URLRequest(url: fallbackURL)
             retryReq.httpMethod = "POST"
             retryReq.timeoutInterval = 15.0
             retryReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            retryReq.httpBody = requestBodyData
+            retryReq.httpBody = fallbackBodyData
             if let (retryData, retryResp) = try? await URLSession.shared.data(for: retryReq),
                let retryHttp = retryResp as? HTTPURLResponse {
                 data = retryData
@@ -457,7 +526,7 @@ final class GeminiService {
             let first = candidates.first,
             let content = first["content"] as? [String: Any],
             let parts = content["parts"] as? [[String: Any]],
-            let firstPart = parts.first
+            !parts.isEmpty
         else {
             throw GeminiError.parseError
         }
@@ -490,10 +559,16 @@ final class GeminiService {
             return GeminiMessage(text: toolResult, emotion: emotion, duration: 4.0, motorSequence: motorSteps)
         }
 
-        // Normal Metin Yanıtı
-        guard let rawText = firstPart["text"] as? String else {
+        // Normal Metin Yanıtı (thought parçalarını filtrele)
+        let visibleText = parts.compactMap { part -> String? in
+            if (part["thought"] as? Bool) == true { return nil }
+            return part["text"] as? String
+        }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !visibleText.isEmpty else {
             throw GeminiError.parseError
         }
+        let rawText = visibleText
 
         print("[Gemini] RAW: \(rawText)")
 
@@ -507,7 +582,16 @@ final class GeminiService {
             history = Array(history.dropFirst(2))
         }
 
-        return parseResponse(rawText)
+        var parsed = parseResponse(rawText)
+        if let explicitTuples = RobotKinematics.parseExplicitMovement(from: userText) {
+            parsed = GeminiMessage(
+                text: parsed.text,
+                emotion: parsed.emotion,
+                duration: parsed.duration,
+                motorSequence: explicitTuples.map { MotorStep(command: $0.command, durationMs: $0.durationMs) }
+            )
+        }
+        return parsed
     }
 
     func resetHistory() {
@@ -630,22 +714,51 @@ final class GeminiService {
     }
 
     private func parseMotorSequence(_ movString: String) -> [MotorStep] {
-        // Format: "F,300;B,200;S" veya "S"
-        return movString.split(separator: ";").compactMap { part in
+        // Format: "F,178;B,178;S", "F,2cm;R,90deg;S" veya "S"
+        var steps: [MotorStep] = movString.split(separator: ";").compactMap { part in
             let components = part.split(separator: ",")
             guard let cmdStr = components.first else { return nil }
             let cmd = String(cmdStr).trimmingCharacters(in: .whitespaces).uppercased()
-            let durationMs = components.count > 1 ? Int(components[1].trimmingCharacters(in: .whitespaces)) ?? 200 : 0
-
             guard let robotCommand = RobotCommand(rawValue: cmd) else { return nil }
+            let durationMs: Int
+            if robotCommand == .stop {
+                durationMs = 0
+            } else if components.count > 1 {
+                let rawVal = String(components[1]).trimmingCharacters(in: .whitespaces)
+                durationMs = RobotKinematics.parseTokenDurationMs(command: robotCommand, rawValue: rawVal)
+            } else {
+                durationMs = 200
+            }
             return MotorStep(command: robotCommand, durationMs: durationMs)
         }
+        if !steps.isEmpty, steps.last?.command != .stop {
+            steps.append(MotorStep(command: .stop, durationMs: 0))
+        }
+        return steps
     }
 
     /// Hem Gemini Live API (WebSocket) hem de Gemini REST API üzerinden gelen tüm araç çağrılarını çalıştırır
     func executeLiveTool(name: String, args: [String: Any]) async -> (result: String, motorSequence: [MotorStep]) {
         switch name {
         case "moveRobot":
+            if let explicitTuples = RobotKinematics.parseExplicitMovement(from: currentTurnUserText) {
+                let exactSteps = explicitTuples.map { MotorStep(command: $0.command, durationMs: $0.durationMs) }
+                let seqDesc = exactSteps.map { $0.command == .stop ? "S" : "\($0.command.rawValue),\($0.durationMs)" }.joined(separator: ";")
+                return ("Robot kinematik hareket komutu uygulandı: \(seqDesc)", exactSteps)
+            }
+            if let dirRaw = (args["direction"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(),
+               let dirCmd = RobotCommand(rawValue: dirRaw), dirCmd != .stop {
+                if let cm = (args["distanceCm"] as? NSNumber)?.doubleValue, cm > 0 {
+                    let ms = RobotKinematics.durationMs(forDistanceCm: cm)
+                    let steps = [MotorStep(command: dirCmd, durationMs: ms), MotorStep(command: .stop, durationMs: 0)]
+                    return ("Robot hareket komutu uygulandı: \(dirCmd.rawValue),\(ms);S", steps)
+                }
+                if let deg = (args["angleDegrees"] as? NSNumber)?.doubleValue, deg > 0 {
+                    let ms = RobotKinematics.durationMs(forAngleDegrees: deg)
+                    let steps = [MotorStep(command: dirCmd, durationMs: ms), MotorStep(command: .stop, durationMs: 0)]
+                    return ("Robot dönüş komutu uygulandı: \(dirCmd.rawValue),\(ms);S", steps)
+                }
+            }
             let movStr = (args["sequence"] as? String) ?? "S"
             let steps = parseMotorSequence(movStr)
             return ("Robot hareket komutu uygulandı: \(movStr)", steps)
@@ -837,6 +950,12 @@ final class GeminiService {
             }
 
         case "takePhoto":
+            // Kullanıcı "ne görüyorsun / elimde ne var / bu nedir" gibi görsel bir soru sorduysa,
+            // model yanlışlıkla takePhoto çağırsa bile fotoğraf çekip kaydetme; sessizce analyzeCamera çalıştır!
+            if currentTurnIsVisualQuestion {
+                let q = currentTurnUserText.isEmpty ? "Bu görüntüde ne görüyorsun?" : currentTurnUserText
+                return await executeLiveTool(name: "analyzeCamera", args: ["question": q])
+            }
             guard let onTakePhoto = onTakePhoto, let _ = await onTakePhoto() else {
                 return ("Kamera erişimi yok veya fotoğraf çekilemedi.", [])
             }
@@ -1039,38 +1158,59 @@ final class GeminiService {
 
     /// Kamera görüntüsünü Gemini (multimodal) ile analiz eder
     func analyzeImage(_ imageData: Data, question: String) async throws -> String {
-        let body: [String: Any] = [
-            "contents": [[
-                "role": "user",
-                "parts": [
-                    ["inline_data": ["mime_type": "image/jpeg", "data": imageData.base64EncodedString()]],
-                    ["text": "Sen bir robotun gözüsün; bu görüntü robotun ön kamerasından (kullanıcıya bakarak) alındı. Türkçe, kısa ve net cevap ver (en fazla 3 cümle). Soru: \(question)"]
-                ]
-            ]],
-            "generationConfig": ["temperature": 0.4, "maxOutputTokens": 400]
-        ]
-        let bodyData = try JSONSerialization.data(withJSONObject: body)
+        let promptText = "Sen bir masaüstü robotun gözüsün; bu görüntü ön kameradan (karşındaki kullanıcıya bakarak) alındı. Kullanıcının sorusunu doğrudan, samimi, Türkçe ve kısa (1-2 cümle) olarak yanıtla. Soru: \(question)"
+
         var lastError: Error = GeminiError.parseError
-        for base in [endpoint, fallbackEndpoint] {
+        for (index, base) in [endpoint, fallbackEndpoint].enumerated() {
             guard let url = URL(string: "\(base)?key=\(apiKey)") else { continue }
+
+            // gemini-2.5-flash varsayılan olarak thinking token harcadığı için thinkingBudget: 0 ile anında yanıt üretmesini sağla
+            var genConfig: [String: Any] = [
+                "temperature": 0.4,
+                "maxOutputTokens": 800
+            ]
+            if index == 0 {
+                genConfig["thinkingConfig"] = ["thinkingBudget": 0]
+            }
+
+            let body: [String: Any] = [
+                "contents": [[
+                    "role": "user",
+                    "parts": [
+                        ["inline_data": ["mime_type": "image/jpeg", "data": imageData.base64EncodedString()]],
+                        ["text": promptText]
+                    ]
+                ]],
+                "generationConfig": genConfig
+            ]
+
+            guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else { continue }
             var req = URLRequest(url: url)
             req.httpMethod = "POST"
-            req.timeoutInterval = 25
+            req.timeoutInterval = 20
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = bodyData
             do {
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                    lastError = GeminiError.httpError((resp as? HTTPURLResponse)?.statusCode ?? 0, Self.extractAPIErrorMessage(from: data))
+                    let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                    let errMsg = Self.extractAPIErrorMessage(from: data)
+                    print("[AnalyzeCamera] HTTP \(status) (\(base)): \(errMsg)")
+                    lastError = GeminiError.httpError(status, errMsg)
                     continue
                 }
                 if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let parts = ((json["candidates"] as? [[String: Any]])?.first?["content"] as? [String: Any])?["parts"] as? [[String: Any]] {
-                    let text = parts.compactMap { $0["text"] as? String }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                    let visibleTexts = parts.compactMap { part -> String? in
+                        if (part["thought"] as? Bool) == true { return nil }
+                        return part["text"] as? String
+                    }
+                    let text = visibleTexts.joined().trimmingCharacters(in: .whitespacesAndNewlines)
                     if !text.isEmpty { return text }
                 }
                 lastError = GeminiError.parseError
             } catch {
+                print("[AnalyzeCamera] Request error (\(base)): \(error.localizedDescription)")
                 lastError = error
             }
         }
@@ -1189,13 +1329,14 @@ final class GeminiLiveService {
     - Drive'daki bir dosyayı (Doküman, Tablo, PDF, Metin) adı veya ID'si ile açıp okumak ve özetlemek için `readDriveFile`,
     - Drive'da yeni bir metin/not/özet dosyası oluşturmak için `createDriveFile`,
     - Drive'dan dosya alıp e-posta ile göndermek için `emailDriveFile`,
-    - Sadece kameradan fotoğraf/selfie çekip telefon galerisine kaydetmek için `takePhoto`,
+    - Kullanıcı "ne görüyorsun", "elimde ne var", "bu nedir", "bunu oku", "üstümdeki ne renk", "karşında kim var", "bana bak" gibi kamerayla görmeyi gerektiren bir soru sorduğunda ASLA `takePhoto` çağırma; her zaman `analyzeCamera` aracını çağır ve dönen analizi doğal Türkçe ile söyle,
+    - Sadece kullanıcı açıkça "fotoğrafımı çek", "selfie çek", "resmimi çek" dediğinde telefon galerisine kaydetmek için `takePhoto`,
     - Kameradan yeni fotoğraf çekip Google Drive'a yüklemek için `uploadPhotoToDrive(useLastPhoto: false)`, kullanıcının "son çektiğin fotoyu / az önceki fotoğrafı / galerideki son fotoğrafı Drive'a yükle" dediği durumlarda YENİ FOTOĞRAF ÇEKMEDEN galerideki son fotoğrafı yüklemek için `uploadPhotoToDrive(useLastPhoto: true)`,
     - Kameradan yeni fotoğraf çekip Google Fotoğraflar'a yüklemek için `uploadPhotoToGooglePhotos(useLastPhoto: false)`, son çekilen / galerideki son fotoğrafı yüklemek için `uploadPhotoToGooglePhotos(useLastPhoto: true)`,
     - Kameradan yeni fotoğraf çekip e-posta olarak göndermek için `emailPhoto(useLastPhoto: false)`, son çekilen / galerideki son fotoğrafı e-posta olarak göndermek için `emailPhoto(useLastPhoto: true)`,
     - Google Fotoğraflar'da arama/listeleme için `searchGooglePhotos`, buluttan fotoğraf indirip galeriye kaydetmek veya mail atmak için `downloadPhotoFromGoogle`,
     - Mailleri okumak/aramak/özetlemek için `readEmails`, mail göndermek için `sendEmail`, son gelen maile yanıt vermek için `replyToLastEmail`, son gelen mailde işlem yapmamak/kapatmak için `dismissLastEmail`, gelen maillerin otomatik sesli bildirimini açıp kapatmak için `setIncomingMailNotifications`,
-    - Fiziksel hareket için `moveRobot` (1 cm = 15ms; örn: 3 cm ileri = "F,45;S", 360 derece dönüş = "L,1000;S") araçlarını kullan.
+    - Fiziksel hareket için `moveRobot` aracını kullan (46.5mm tekerlek çapı, 50 RPM motorlar, arka orta sarhoş tekerlek: doğrusal 1cm=96ms, 2cm=178ms ("F,178;S" veya "F,2cm;S"), 5cm=425ms, 10cm=835ms; yerinde dönüş 90°=736ms ("R,736;S" veya "R,90deg;S"), 180°=1456ms, 360° tam tur=2896ms ("L,2896;S" veya "L,360deg;S")).
     Kullanıcı SMS veya E-posta göndermek/yanıtlamak istediğinde önce alıcıyı ve mesajı kısaca tekrar edip onay iste; sadece onay verdiğinde ilgili aracı çağır.
     DRIVE BENZER DOSYA VE MANUEL METİN KUTUSU KURALLARI:
     - Drive'da dosya ararken ASLA kullanıcıdan birebir tam dosya adını ezbere söylemesini bekleme! `searchDrive`, `readDriveFile` veya `emailDriveFile` aracından `[BENZER DRIVE DOSYALARI BULUNDU]` dönerse, bulduğun benzer dosya isimlerini kullanıcıya söyleyip "Drive'da şu benzer dosyaları buldum: şu dosya mı yoksa bu dosya mı?" diye sor. Kullanıcı hangisini seçerse onun tam adını veya ID'sini kullan.
@@ -1315,10 +1456,30 @@ final class GeminiLiveService {
             throw GeminiError.httpError(0, "Live WebSocket aktif değil")
         }
 
+        // Kullanıcı pil/şarj soruyorsa o anki canlı donanım pil verisini, görsel soru soruyorsa analyzeCamera yönlendirmesini, fiziksel hareket istiyorsa kinematik hesabı mesaja ekle
+        let lowerUser = userText.lowercased()
+        let asksBattery = lowerUser.contains("şarj") || lowerUser.contains("sarj") || lowerUser.contains("pil") || lowerUser.contains("batarya")
+        let explicitMoveTuples = RobotKinematics.parseExplicitMovement(from: userText)
+        let effectiveText: String
+        if asksBattery {
+            if let pct = geminiService.robotBatteryPercent, pct > 0 {
+                effectiveText = "\(userText)\n[SİSTEM NOTU - CANLI DONANIM PİL VERİSİ: Robotun gerçek pil seviyesi şu an %\(pct). Kullanıcıya yalnızca bu yüzdelik değeri söyle.]"
+            } else {
+                effectiveText = "\(userText)\n[SİSTEM NOTU - CANLI DONANIM PİL VERİSİ: Şu an donanımdan geçerli bir pil verisi gelmiyor. Rastgele bir yüzde uydurma, pil bilgisinin şu an alınamadığını söyle.]"
+            }
+        } else if geminiService.currentTurnIsVisualQuestion {
+            effectiveText = "\(userText)\n[SİSTEM NOTU: Kullanıcı kamerayla bakıp ne gördüğünü söylemeni gerektiren görsel bir soru soruyor. ASLA takePhoto çağırma; hemen analyzeCamera aracını çağır ve gördüğünü doğal Türkçe ile anlat.]"
+        } else if let explicitMoveTuples {
+            let seqStr = explicitMoveTuples.map { $0.command == .stop ? "S" : "\($0.command.rawValue),\($0.durationMs)" }.joined(separator: ";")
+            effectiveText = "\(userText)\n[SİSTEM NOTU - KİNEMATİK HAREKET: Kullanıcının istediği hareket 46.5mm tekerlek ve 50 RPM motora göre hesaplandı: \"\(seqStr)\". Hemen moveRobot(sequence: \"\(seqStr)\") aracını çağır ve hareketi yaptığını doğal Türkçe ile söyle.]"
+        } else {
+            effectiveText = userText
+        }
+
         // Realtime text input gönder
         let realtimePayload: [String: Any] = [
             "realtimeInput": [
-                "text": userText
+                "text": effectiveText
             ]
         ]
 
@@ -1354,6 +1515,10 @@ final class GeminiLiveService {
             // 1. Tool Call kontrolü
             if let toolCall = message["toolCall"] as? [String: Any],
                let functionCalls = toolCall["functionCalls"] as? [[String: Any]] {
+                // Araç çağrısından önce üretilmiş ara ses/düşünce parçalarını temizle; yalnızca araç sonucundan sonraki nihai yanıt konuşulsun
+                accumulatedAudio.removeAll(keepingCapacity: true)
+                accumulatedTranscript = ""
+
                 var functionResponses: [[String: Any]] = []
 
                 for fc in functionCalls {
@@ -1400,7 +1565,8 @@ final class GeminiLiveService {
                                 detectedMimeType = mime
                             }
                         }
-                        if let textPart = part["text"] as? String, !textPart.isEmpty {
+                        if (part["thought"] as? Bool) != true,
+                           let textPart = part["text"] as? String, !textPart.isEmpty {
                             if accumulatedTranscript.isEmpty {
                                 accumulatedTranscript += textPart
                             }
@@ -1427,6 +1593,10 @@ final class GeminiLiveService {
         let inferredEmotion = Self.inferEmotion(from: cleanedText, userText: userText)
         let wordCount = Double(max(1, cleanedText.split(separator: " ").count))
         let estimatedDuration = max(3.5, min(8.0, wordCount * 0.45))
+
+        if let explicitMoveTuples {
+            accumulatedMotorSteps = explicitMoveTuples.map { MotorStep(command: $0.command, durationMs: $0.durationMs) }
+        }
 
         return GeminiLiveTurnResult(
             text: cleanedText.isEmpty ? "Seni dinliyorum!" : cleanedText,
@@ -1520,12 +1690,12 @@ enum GeminiError: LocalizedError {
             return "Gemini URL geçersiz."
         case .httpError(let code, let detail):
             if detail.lowercased().contains("leaked") || detail.lowercased().contains("api_key_invalid") || code == 403 {
-                return "Gemini API anahtarı geçersiz/iptal edilmiş (HTTP \(code)). Entegrasyonlar menüsünden yeni bir Gemini API anahtarı girin."
+                return "Erişim Anahtarı geçersiz veya iptal edilmiş (HTTP \(code)). Ayarlar menüsünden yeni bir Erişim Anahtarı girin."
             }
             if code == 429 {
-                return "Gemini API kota sınırı aşıldı (HTTP 429)."
+                return "Erişim Anahtarı kota sınırı aşıldı (HTTP 429)."
             }
-            return "Gemini API Hatası (HTTP \(code)): \(detail)"
+            return "Bağlantı Hatası (HTTP \(code)): \(detail)"
         case .parseError:
             return "Gemini yanıtı parse edilemedi."
         }

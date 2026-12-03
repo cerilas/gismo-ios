@@ -101,7 +101,9 @@ class RobotListViewModel: ObservableObject {
                     name: demoName.isEmpty ? AuthService.shared.effectiveRobotName : demoName,
                     ipAddress: "192.168.4.1",
                     lastSeen: Date(),
-                    isOnline: true
+                    isOnline: true,
+                    batteryPercent: 84,
+                    batteryVoltage: 8.08
                 )
             ]
         }

@@ -29,6 +29,12 @@ struct Step2WiFiScanView: View {
                 networkList
             }
 
+            if let errorMessage = viewModel.errorMessage, !viewModel.networks.isEmpty {
+                errorBanner(errorMessage)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+            }
+
             Spacer()
         }
         .onAppear {
@@ -77,13 +83,18 @@ struct Step2WiFiScanView: View {
     private var emptyOrInitial: some View {
         VStack(spacing: 20) {
             Spacer()
-            Image(systemName: "wifi.slash")
+            Image(systemName: viewModel.errorMessage != nil ? "exclamationmark.triangle.fill" : "wifi.slash")
                 .font(.system(size: 44))
-                .foregroundColor(.gSubtext)
+                .foregroundColor(viewModel.errorMessage != nil ? .gDanger : .gSubtext)
 
-            Text("Ağ bulunamadı")
+            Text(viewModel.errorMessage != nil ? "WiFi Taraması Başarısız" : "Ağ bulunamadı")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundColor(.white)
+
+            if let errorMessage = viewModel.errorMessage {
+                errorBanner(errorMessage)
+                    .padding(.horizontal, 24)
+            }
 
             GismoPrimaryButton("Tekrar Tara", icon: "arrow.clockwise") {
                 viewModel.scanNetworks()
@@ -91,6 +102,30 @@ struct Step2WiFiScanView: View {
             .padding(.horizontal, 60)
             Spacer()
         }
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundColor(.gDanger)
+                .padding(.top, 2)
+            Text(message)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundColor(.white.opacity(0.92))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.gDanger.opacity(0.14))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.gDanger.opacity(0.45), lineWidth: 1)
+                )
+        )
     }
 
     // MARK: - Network List
@@ -120,13 +155,15 @@ struct Step2WiFiScanView: View {
                 .padding(.bottom, 4)
 
                 ForEach(Array(viewModel.networks.enumerated()), id: \.element.id) { index, network in
-                    WiFiNetworkRow(network: network)
-                        .onTapGesture {
-                            viewModel.selectNetwork(network)
-                        }
-                        .opacity(appeared ? 1 : 0)
-                        .offset(y: appeared ? 0 : 15)
-                        .animation(.spring(response: 0.4).delay(Double(index) * 0.05), value: appeared)
+                    Button {
+                        viewModel.selectNetwork(network)
+                    } label: {
+                        WiFiNetworkRow(network: network)
+                    }
+                    .buttonStyle(ScaleButtonStyle())
+                    .opacity(appeared ? 1 : 0)
+                    .offset(y: appeared ? 0 : 15)
+                    .animation(.spring(response: 0.4).delay(Double(index) * 0.05), value: appeared)
                 }
             }
             .padding(.horizontal, 20)
@@ -139,7 +176,6 @@ struct Step2WiFiScanView: View {
 
 struct WiFiNetworkRow: View {
     let network: WiFiNetwork
-    @State private var pressed = false
 
     var body: some View {
         HStack(spacing: 14) {
@@ -190,13 +226,7 @@ struct WiFiNetworkRow: View {
                 .foregroundColor(.gSubtext)
         }
         .glassCard(padding: 14)
-        .scaleEffect(pressed ? 0.97 : 1.0)
-        .animation(.spring(response: 0.2), value: pressed)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in pressed = true }
-                .onEnded { _ in pressed = false }
-        )
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
     @ViewBuilder

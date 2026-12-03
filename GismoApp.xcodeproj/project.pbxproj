@@ -28,6 +28,10 @@
 		A1C0FFEE0000000000000003 /* FaceTrackingController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000004 /* FaceTrackingController.swift */; };
 		A1C0FFEE0000000000000005 /* PhoneIntegrationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000006 /* PhoneIntegrationService.swift */; };
 		A1C0FFEE0000000000000007 /* PhoneIntegrationsCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000008 /* PhoneIntegrationsCard.swift */; };
+		A1C0FFEE0000000000000009 /* AIKeySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE000000000000000A /* AIKeySheet.swift */; };
+		A1C0FFEE000000000000000B /* AuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE000000000000000C /* AuthService.swift */; };
+		A1C0FFEE000000000000000D /* AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE000000000000000E /* AuthView.swift */; };
+		A1C0FFEE0000000000000011 /* GismoMemoryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000012 /* GismoMemoryService.swift */; };
 		A709CDFC6B0473A922ED007C /* SetupViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88713715C5C1BDED41CCF3C0 /* SetupViewModel.swift */; };
 		AB3F51AD4BF905F5AC4E4975 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 0A3FA8515DBECE10A2DE70DF /* GoogleSignIn */; };
 		AFE846323CAD4EE3FD8E50AC /* RobotListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB9887396A6DC1733D9F208D /* RobotListView.swift */; };
@@ -37,10 +41,6 @@
 		C86F3889F135E3C75F9017BE /* GismoSoundEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C5731916A2F63AB0610B699 /* GismoSoundEngine.swift */; };
 		D0A2F8C3AF796F83F4C5DD95 /* SplashView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4D2423611CA26FDB1175486 /* SplashView.swift */; };
 		E6F9C998B3F6AA265C478CE4 /* GismoFaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DE70479E34D67720820F8AB /* GismoFaceView.swift */; };
-		A1C0FFEE0000000000000009 /* AIKeySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE000000000000000A /* AIKeySheet.swift */; };
-		A1C0FFEE000000000000000B /* AuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE000000000000000C /* AuthService.swift */; };
-		A1C0FFEE000000000000000D /* AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE000000000000000E /* AuthView.swift */; };
-		A1C0FFEE0000000000000011 /* GismoMemoryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000012 /* GismoMemoryService.swift */; };
 		E957EF1DFE1ED02C386C7245 /* RobotListViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 802A82449946EE717D78AEC4 /* RobotListViewModel.swift */; };
 		EE460D3B07F1D3FA85BCDBCC /* Step1ConnectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 223BE30460AE695E9DC8F8D9 /* Step1ConnectView.swift */; };
 		FAC29F626FA84D908A5046A1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 18C1BF4CA0DFCB09BEAF3570 /* Assets.xcassets */; };
@@ -70,15 +70,15 @@
 		802A82449946EE717D78AEC4 /* RobotListViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RobotListViewModel.swift; sourceTree = "<group>"; };
 		88713715C5C1BDED41CCF3C0 /* SetupViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupViewModel.swift; sourceTree = "<group>"; };
 		8DE70479E34D67720820F8AB /* GismoFaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GismoFaceView.swift; sourceTree = "<group>"; };
-		A1C0FFEE000000000000000A /* AIKeySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIKeySheet.swift; sourceTree = "<group>"; };
-		A1C0FFEE000000000000000C /* AuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthService.swift; sourceTree = "<group>"; };
-		A1C0FFEE000000000000000E /* AuthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthView.swift; sourceTree = "<group>"; };
-		A1C0FFEE0000000000000012 /* GismoMemoryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GismoMemoryService.swift; sourceTree = "<group>"; };
 		9D506989F006F0E05585D0A2 /* GismoCameraService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GismoCameraService.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000002 /* CuteRobotVoiceDSP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CuteRobotVoiceDSP.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000004 /* FaceTrackingController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceTrackingController.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000006 /* PhoneIntegrationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneIntegrationService.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000008 /* PhoneIntegrationsCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneIntegrationsCard.swift; sourceTree = "<group>"; };
+		A1C0FFEE000000000000000A /* AIKeySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIKeySheet.swift; sourceTree = "<group>"; };
+		A1C0FFEE000000000000000C /* AuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthService.swift; sourceTree = "<group>"; };
+		A1C0FFEE000000000000000E /* AuthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthView.swift; sourceTree = "<group>"; };
+		A1C0FFEE0000000000000012 /* GismoMemoryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GismoMemoryService.swift; sourceTree = "<group>"; };
 		A286DF2753CE750907F9FC92 /* WiFiNetwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiNetwork.swift; sourceTree = "<group>"; };
 		AD50252591D1738C9504E4DE /* GismoVoiceEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GismoVoiceEngine.swift; sourceTree = "<group>"; };
 		B4D2423611CA26FDB1175486 /* SplashView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplashView.swift; sourceTree = "<group>"; };
@@ -194,6 +194,14 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		A1C0FFEE000000000000000F /* Auth */ = {
+			isa = PBXGroup;
+			children = (
+				A1C0FFEE000000000000000E /* AuthView.swift */,
+			);
+			path = Auth;
+			sourceTree = "<group>";
+		};
 		AA9C2F694891E4B8FF2C72F0 /* Face */ = {
 			isa = PBXGroup;
 			children = (
@@ -246,14 +254,6 @@
 			path = Views;
 			sourceTree = "<group>";
 		};
-		A1C0FFEE000000000000000F /* Auth */ = {
-			isa = PBXGroup;
-			children = (
-				A1C0FFEE000000000000000E /* AuthView.swift */,
-			);
-			path = Auth;
-			sourceTree = "<group>";
-		};
 		F5338888D3175E1B16356405 /* Setup */ = {
 			isa = PBXGroup;
 			children = (
@@ -298,11 +298,12 @@
 				LastUpgradeCheck = 1500;
 			};
 			buildConfigurationList = 878903FC0440BBE4594CF5F4 /* Build configuration list for PBXProject "GismoApp" */;
-			developmentRegion = en;
+			developmentRegion = tr;
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				Base,
 				en,
+				tr,
 			);
 			mainGroup = 55760C0B26EB6287A8BD6370;
 			minimizedProjectReferenceProxies = 1;
@@ -502,16 +503,17 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = GismoApp/GismoApp.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = TCJ3Q8HPWS;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = GismoApp/Info.plist;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.0.8;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",
@@ -531,16 +533,17 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = GismoApp/GismoApp.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = TCJ3Q8HPWS;
 				ENABLE_PREVIEWS = YES;
 				INFOPLIST_FILE = GismoApp/Info.plist;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0.0;
+				MARKETING_VERSION = 1.0.8;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-weak_framework",

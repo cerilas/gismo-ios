@@ -1,4 +1,5 @@
 import SwiftUI
+import AuthenticationServices
 
 // MARK: - AuthView (Login & Register with Google or Email/Phone + Cerilas SMS OTP)
 
@@ -195,45 +196,17 @@ struct AuthView: View {
     // MARK: - Apple & Google Sign-In / Sign-Up Buttons
 
     private var appleAuthButton: some View {
-        Button {
+        AppleSignInSystemButton {
             dismissKeyboard()
             clearMessages()
             Task {
                 try? await auth.signInWithApple()
             }
-        } label: {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 24, height: 24)
-                    Image(systemName: "apple.logo")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.black)
-                }
-
-                Text("Apple ile Giriş Yap / Kayıt Ol")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-
-                Spacer()
-
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(.gSubtext)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.black.opacity(0.65))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(Color.white.opacity(0.22), lineWidth: 1)
-                    )
-            )
         }
+        .frame(height: 46)
+        .frame(maxWidth: .infinity)
         .disabled(auth.isLoading)
+        .opacity(auth.isLoading ? 0.6 : 1.0)
     }
 
     private var googleAuthButton: some View {
@@ -906,6 +879,9 @@ struct UserProfileSheet: View {
     @ObservedObject private var auth = AuthService.shared
     @Environment(\.dismiss) private var dismiss
     @State private var showDeleteConfirm = false
+    @State private var showAccessKeySheet = false
+    @AppStorage(AIKeyStore.storageKey) private var storedAccessKey: String = ""
+    @AppStorage(AIKeyStore.consentStorageKey) private var storedConsent: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -978,6 +954,50 @@ struct UserProfileSheet: View {
                                 )
                         )
                         .padding(.horizontal, 20)
+
+                        // Erişim Anahtarı (Ayarlar)
+                        Button {
+                            showAccessKeySheet = true
+                        } label: {
+                            HStack(spacing: 14) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(Color.gAccent.opacity(0.18))
+                                        .frame(width: 40, height: 40)
+                                    Image(systemName: "key.fill")
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundColor(.gAccent2)
+                                }
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Erişim Anahtarı")
+                                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                                        .foregroundColor(.white)
+                                    Text((storedAccessKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !storedConsent)
+                                         ? "Tanımlanmadı • Robotla konuşmak için girin"
+                                         : "Aktif • •••• \(String(storedAccessKey.suffix(4)))")
+                                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                                        .foregroundColor(.gSubtext)
+                                }
+
+                                Spacer()
+
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundColor(.gAccent2)
+                            }
+                            .padding(16)
+                            .background(
+                                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                    .fill(Color.gSurface)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                            .stroke(Color.gBorder, lineWidth: 1)
+                                    )
+                            )
+                        }
+                        .buttonStyle(ScaleButtonStyle())
+                        .padding(.horizontal, 20)
                     }
 
                     Spacer()
@@ -1019,8 +1039,11 @@ struct UserProfileSheet: View {
                     .padding(.bottom, 24)
                 }
             }
-            .navigationTitle("Hesabım")
+            .navigationTitle("Hesabım & Ayarlar")
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showAccessKeySheet) {
+                AIKeySheet()
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Kapat") {
@@ -1243,5 +1266,45 @@ struct RobotNamingOnboardingView: View {
         guard !trimmed.isEmpty else { return }
         isFocused = false
         auth.saveCustomRobotName(trimmed)
+    }
+}
+
+// MARK: - Official Sign in with Apple Button (Guideline 4 Compliant)
+
+private struct AppleSignInSystemButton: UIViewRepresentable {
+    let action: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(action: action)
+    }
+
+    func makeUIView(context: Context) -> ASAuthorizationAppleIDButton {
+        let button = ASAuthorizationAppleIDButton(
+            authorizationButtonType: .continue,
+            authorizationButtonStyle: .whiteOutline
+        )
+        button.cornerRadius = 14
+        button.addTarget(
+            context.coordinator,
+            action: #selector(Coordinator.didTap),
+            for: .touchUpInside
+        )
+        return button
+    }
+
+    func updateUIView(_ uiView: ASAuthorizationAppleIDButton, context: Context) {
+        context.coordinator.action = action
+    }
+
+    final class Coordinator: NSObject {
+        var action: () -> Void
+
+        init(action: @escaping () -> Void) {
+            self.action = action
+        }
+
+        @objc func didTap() {
+            action()
+        }
     }
 }

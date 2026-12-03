@@ -212,10 +212,12 @@ struct StatusBadge: View {
 
             Text(isOnline ? "Çevrimiçi" : "Çevrimdışı")
                 .font(.system(size: 11, weight: .bold, design: .rounded))
-                .tracking(0.3)
+                .tracking(0.2)
                 .foregroundColor(isOnline ? .gSuccess : .gSubtext)
+                .lineLimit(1)
         }
-        .padding(.horizontal, 10)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 9)
         .padding(.vertical, 5)
         .background(
             Capsule()
@@ -230,6 +232,169 @@ struct StatusBadge: View {
             withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
                 pulse = true
             }
+        }
+    }
+}
+
+// MARK: - Battery Badge
+
+struct BatteryBadge: View {
+    let percent: Int?
+    var voltage: Double? = nil
+    var isOnline: Bool = true
+    var showVoltage: Bool = false
+
+    private var validPercent: Int? {
+        guard isOnline, let percent, percent >= 0, percent <= 100 else { return nil }
+        if let voltage {
+            guard voltage >= 4.5, voltage <= 9.5 else { return nil }
+        } else if percent == 0 {
+            return nil
+        }
+        return percent
+    }
+
+    private var tintColor: Color {
+        guard let pct = validPercent else { return .gSubtext }
+        if pct <= 15 { return .gDanger }
+        if pct <= 30 { return .gWarning }
+        return .gSuccess
+    }
+
+    private var iconName: String {
+        guard let pct = validPercent else { return "battery.0" }
+        switch pct {
+        case 88...100: return "battery.100"
+        case 63...87:  return "battery.75"
+        case 38...62:  return "battery.50"
+        case 13...37:  return "battery.25"
+        default:       return "battery.0"
+        }
+    }
+
+    var body: some View {
+        if let pct = validPercent {
+            HStack(spacing: 5) {
+                Image(systemName: iconName)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(tintColor)
+
+                Text("%\(pct)")
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                Capsule()
+                    .fill(tintColor.opacity(0.13))
+                    .overlay(
+                        Capsule()
+                            .stroke(tintColor.opacity(0.32), lineWidth: 1)
+                    )
+            )
+        }
+    }
+}
+
+// MARK: - Critical Low Battery Lock Overlay (< 5%)
+
+struct LowBatteryLockOverlay: View {
+    let robotName: String
+    let batteryPercent: Int
+    let onClose: () -> Void
+
+    @State private var pulse = false
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.84)
+                .ignoresSafeArea()
+
+            VStack(spacing: 20) {
+                ZStack {
+                    Circle()
+                        .fill(Color.gDanger.opacity(0.16))
+                        .frame(width: 96, height: 96)
+                        .scaleEffect(pulse ? 1.08 : 0.94)
+                        .animation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true), value: pulse)
+
+                    Circle()
+                        .stroke(Color.gDanger.opacity(0.45), lineWidth: 1.5)
+                        .frame(width: 96, height: 96)
+
+                    Image(systemName: "battery.0")
+                        .font(.system(size: 38, weight: .bold))
+                        .foregroundColor(.gDanger)
+                }
+
+                VStack(spacing: 8) {
+                    Text("ŞARJA TAKIN • PİL KRİTİK (%\(batteryPercent))")
+                        .font(.system(size: 11, weight: .black, design: .monospaced))
+                        .foregroundColor(.gDanger)
+                        .tracking(1.1)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(Color.gDanger.opacity(0.15))
+                                .overlay(Capsule().stroke(Color.gDanger.opacity(0.35), lineWidth: 1))
+                        )
+
+                    Text("\(robotName) Şarja Takılmalı")
+                        .font(.system(size: 22, weight: .black, design: .rounded))
+                        .foregroundColor(.white)
+                        .multilineTextAlignment(.center)
+
+                    Text("Robotun pil seviyesi %5'in altına düştü. Batarya sağlığını ve donanımı korumak için kullanım kilitlendi. Lütfen robotu şarja takın.")
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                        .foregroundColor(.gSubtext)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(3)
+                        .padding(.horizontal, 12)
+                }
+
+                Button(action: onClose) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 14, weight: .bold))
+                        Text("Anladım, Ana Ekrana Dön")
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(LinearGradient.dangerGradient)
+                            .shadow(color: Color.gDanger.opacity(0.4), radius: 14, x: 0, y: 6)
+                    )
+                }
+                .buttonStyle(ScaleButtonStyle())
+            }
+            .padding(26)
+            .frame(maxWidth: 380)
+            .background(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.gSurface2.opacity(0.98), Color.gSurface.opacity(0.99)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(Color.gDanger.opacity(0.4), lineWidth: 1.3)
+            )
+            .shadow(color: .black.opacity(0.6), radius: 32, x: 0, y: 18)
+            .padding(.horizontal, 24)
+        }
+        .onAppear {
+            pulse = true
         }
     }
 }

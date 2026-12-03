@@ -7,7 +7,6 @@ struct PhoneIntegrationsCard: View {
     @ObservedObject private var service = PhoneIntegrationService.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var isExpanded = true
-    @State private var isRequestingAll = false
     @State private var showLimits = false
 
     var body: some View {
@@ -16,9 +15,9 @@ struct PhoneIntegrationsCard: View {
 
             if isExpanded {
                 VStack(spacing: 0) {
-                    ForEach(PhoneCapability.allCases) { cap in
+                    ForEach(PhoneCapability.availableCases) { cap in
                         row(cap)
-                        if cap != PhoneCapability.allCases.last {
+                        if cap != PhoneCapability.availableCases.last {
                             Divider().background(Color.white.opacity(0.06)).padding(.leading, 52)
                         }
                     }
@@ -76,7 +75,7 @@ struct PhoneIntegrationsCard: View {
                         Circle()
                             .fill(service.activeCount > 0 ? Color.gSuccess : Color.gSubtext)
                             .frame(width: 7, height: 7)
-                        Text("\(service.activeCount)/\(PhoneCapability.allCases.count) yetenek aktif")
+                        Text("\(service.activeCount)/\(PhoneCapability.availableCases.count) yetenek aktif")
                             .font(.system(size: 13, weight: .bold, design: .rounded))
                             .foregroundColor(service.activeCount > 0 ? .gSuccess : .gSubtext)
                     }
@@ -95,39 +94,12 @@ struct PhoneIntegrationsCard: View {
                 .buttonStyle(ScaleButtonStyle())
             }
 
-            Text("Robotun; kameran, rehberin, takvimin, alarmların, sağlık ve aktivite verilerin, konumun ve telefonunla ilgili soruları yanıtlayabilir ve senin için işlem yapabilir.")
+            Text("Robotun; kameran, rehberin, takvimin, alarmların, aktivite verilerin, konumun ve telefonunla ilgili soruları yanıtlayabilir ve senin için işlem yapabilir.")
                 .font(.system(size: 13, weight: .medium, design: .rounded))
                 .foregroundColor(.gSubtext)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
-
-            if hasPendingPermissions {
-                Button {
-                    requestAll()
-                } label: {
-                    HStack(spacing: 6) {
-                        if isRequestingAll {
-                            ProgressView().tint(.white).scaleEffect(0.8)
-                        } else {
-                            Image(systemName: "checkmark.shield.fill").font(.system(size: 13, weight: .bold))
-                        }
-                        Text("Tüm İzinleri Ver")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
-                    .background(Capsule().fill(LinearGradient.accent))
-                    .foregroundColor(.white)
-                    .shadow(color: Color.gAccent.opacity(0.35), radius: 8, x: 0, y: 4)
-                }
-                .buttonStyle(ScaleButtonStyle())
-                .disabled(isRequestingAll)
-            }
         }
-    }
-
-    private var hasPendingPermissions: Bool {
-        PhoneCapability.allCases.contains { service.isEnabled($0) && service.states[$0] == .notDetermined }
     }
 
     // MARK: Row
@@ -190,7 +162,7 @@ struct PhoneIntegrationsCard: View {
             Button {
                 Task { await service.requestAccess(cap) }
             } label: {
-                Text("İzin Ver")
+                Text("Devam Et")
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(Capsule().fill(Color.gAccent.opacity(0.25)))
@@ -213,7 +185,7 @@ struct PhoneIntegrationsCard: View {
             }
             .buttonStyle(ScaleButtonStyle())
         case .unavailable:
-            Text(cap == .health ? "Kurulum gerekli" : "Yok")
+            Text("Yok")
                 .font(.system(size: 11, weight: .bold, design: .rounded))
                 .foregroundColor(.gSubtext)
         }
@@ -247,7 +219,7 @@ struct PhoneIntegrationsCard: View {
                 • Saat uygulamasındaki mevcut alarmları görmek
                 • Onaysız arama başlatmak / onaysız SMS göndermek
 
-                Robotun bunların yerine: anlık arama durumunu görür, aramayı tek onayla başlatır, mesaj taslağını hazırlar (SMS, iMessage, WhatsApp; arka planda göndermek için Netgsm), kendi kurduğu alarmları görür ve yönetir (iOS 26+'da gerçek alarm olarak çalar).
+                Robotun bunların yerine: aramayı tek onayla başlatır, mesaj taslağını hazırlar (SMS, iMessage, WhatsApp; arka planda göndermek için Netgsm), kendi kurduğu alarmları görür ve yönetir (iOS 26+'da gerçek alarm olarak çalar).
                 """)
                 .font(.system(size: 12, weight: .medium, design: .rounded))
                 .foregroundColor(.gSubtext)
@@ -261,16 +233,5 @@ struct PhoneIntegrationsCard: View {
                 .fill(Color.gWarning.opacity(0.07))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.gWarning.opacity(0.2), lineWidth: 1))
         )
-    }
-
-    private func requestAll() {
-        isRequestingAll = true
-        Task {
-            for cap in PhoneCapability.allCases where service.isEnabled(cap) && service.states[cap] == .notDetermined {
-                await service.requestAccess(cap)
-                try? await Task.sleep(for: .milliseconds(350))
-            }
-            isRequestingAll = false
-        }
     }
 }

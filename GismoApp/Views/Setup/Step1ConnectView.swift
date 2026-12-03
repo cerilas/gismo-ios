@@ -109,17 +109,6 @@ struct Step1ConnectView: View {
                 GismoPrimaryButton("Bağlandım, Devam Et", icon: "checkmark.circle.fill") {
                     viewModel.goToNextStep()
                 }
-
-                // Geliştirici Bypass Butonu
-                Button {
-                    viewModel.skipSetupForTesting()
-                } label: {
-                    Text("Donanımı Atla (Sadece DB Testi)")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(.gSubtext.opacity(0.8))
-                        .underline()
-                }
-                .padding(.top, 8)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 30)

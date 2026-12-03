@@ -8,7 +8,7 @@ import Vision
 @MainActor
 final class GismoFaceViewModel: ObservableObject {
 
-    let robot: Robot
+    @Published var robot: Robot
 
     @Published var currentEmotion: GismoEmotionName = .neutral
     @Published var liveTranscript: String = ""
@@ -19,7 +19,11 @@ final class GismoFaceViewModel: ObservableObject {
     @Published var speechLevel: CGFloat = 0.0
     @Published var showResponse: Bool = false
     @Published var permissionDenied: Bool = false
-    @Published var isTrackingEnabled: Bool = false // Kullanıcı "TAKİP" butonuyla açar (FaceTrackingCore ile stabil darbe kontrolü)
+    @Published var isTrackingEnabled: Bool = false { // Kullanıcı "TAKİP" butonuyla açar (FaceTrackingCore ile stabil darbe kontrolü)
+        didSet {
+            vision.setTrackingPanelActive(isTrackingEnabled)
+        }
+    }
     @Published var isRobotBodyOnline: Bool = true  // Robot gövdesi kapandığında false olur → yüz kapanma animasyonuna geçer
     @Published var activeManualInputPrompt: ManualInputPrompt? = nil // 1. deneme başarısız olduğunda açılan yazma kutusu
     @Published var manualInputText: String = ""
@@ -48,6 +52,9 @@ final class GismoFaceViewModel: ObservableObject {
     private var isPulsing = false            // Şu an bir motor darbesi yürütülüyor mu
     private var isPhotoCentering = false     // Fotoğraf öncesi ortalama ana döngüyü duraklatır
     private var trackingMotorRunning = false // Takibin gönderdiği son komut hareket mi?
+    private var motorSequenceTask: Task<Void, Never>?
+    private var isExecutingMotorSequence = false
+    private var trackingHoldUntil: Double = 0
 
     // Işık / Parlaklık takibi
     private var lastBrightness: CGFloat = UIScreen.main.brightness
@@ -79,6 +86,8 @@ final class GismoFaceViewModel: ObservableObject {
         }()
         GismoMemoryService.shared.activeRobotNameOverride = resolvedName
         voiceEngine.robotName = resolvedName
+        gemini.robotBatteryPercent = robot.clampedBatteryPercent
+        gemini.robotBatteryVoltage = robot.batteryVoltage
         WebSocketService.shared.connect()  // Manuel kontrol gibi komut gönderebilmek için
 
         robotNotificationCancellable = NotificationCenter.default
@@ -92,7 +101,14 @@ final class GismoFaceViewModel: ObservableObject {
                 }
                 if let robots = notification.userInfo?["robots"] as? [Robot],
                    let updated = robots.first(where: { $0.id == self.robot.id }) {
+                    self.robot = updated
+                    self.gemini.robotBatteryPercent = updated.clampedBatteryPercent
+                    self.gemini.robotBatteryVoltage = updated.batteryVoltage
                     self.applyRobotOnlineState(updated.isOnline)
+                    if updated.isBatteryDepleted {
+                        self.stopTrackingMotorIfNeeded()
+                        self.voiceEngine.pauseForSpeech()
+                    }
                 }
             }
         
@@ -122,12 +138,11 @@ final class GismoFaceViewModel: ObservableObject {
                 }
             }
         
-        // Yüz konumu örnekleri (~60 Hz, throttle YOK) → takip çekirdeğinin medyan filtresine
-        trackingObserverTask = vision.$faceScreenPosition
-            .sink { [weak self] pos in
-                guard let self, let pos else { return }
-                self.trackingCore.addSample(x: Double((pos.x - 0.5) * 2.0), at: Self.now())
-            }
+        // Yüz konumu örnekleri (~60 Hz, UI re-render tetiklemeden doğrudan takip çekirdeğinin medyan filtresine)
+        vision.onFaceSample = { [weak self] normalizedCenteredX in
+            guard let self else { return }
+            self.trackingCore.addSample(x: normalizedCenteredX, at: Self.now())
+        }
     }
     
     private func takePhotoForAI() async -> Data? {
@@ -141,10 +156,16 @@ final class GismoFaceViewModel: ObservableObject {
     }
 
     private func captureFrameForAnalysis() async -> Data? {
+        // 1. ÖNCELİK: ARKit oturumu zaten ön kamerayı çalıştırıyorsa hiçbir lens/flaş/önizleme olmadan
+        // mevcut canlı kareyi 0ms gecikmeyle doğrudan al
+        if let arFrameData = vision.captureCurrentFrameJPEG(maxDimension: 768) {
+            return arFrameData
+        }
+        // 2. YEDEK: ARKit desteklenmeyen cihazda sessizce (flaşsız/önizlemesiz) kare yakala
         self.vision.stop()
         defer { self.vision.start() }
-        let image = await self.camera.takePhoto(saveToGallery: false)
-        return image?.jpegData(compressionQuality: 0.7)
+        guard let image = await self.camera.takePhoto(saveToGallery: false) else { return nil }
+        return GismoVisionService.resizedJPEGData(from: image, maxDimension: 768, quality: 0.72)
     }
 
     /// Yüz takibi (isTrackingEnabled) açıkken fotoğraf çekilmeden hemen önce kişiyi
@@ -201,7 +222,7 @@ final class GismoFaceViewModel: ObservableObject {
     private static func now() -> Double { ProcessInfo.processInfo.systemUptime }
 
     private var canTrack: Bool {
-        isRobotBodyOnline && isTrackingEnabled && !isThinking && !showResponse && currentEmotion != .sleeping && !isPhotoCentering
+        isRobotBodyOnline && !robot.isBatteryDepleted && isTrackingEnabled && !isThinking && !showResponse && !isExecutingMotorSequence && Self.now() >= trackingHoldUntil && currentEmotion != .sleeping && !isPhotoCentering
     }
 
     private func startTrackingLoop() {
@@ -260,9 +281,10 @@ final class GismoFaceViewModel: ObservableObject {
         isPulsing = true
         defer { isPulsing = false }
 
+        let pulseMs = max(20, Int(ms.rounded()))
         // x > 0 → yüz kadrajın sağında → robot sola döner (kamera montajına göre)
-        sendTrackingMotor(direction > 0 ? .left : .right)
-        try? await Task.sleep(for: .milliseconds(Int(ms.rounded())), tolerance: .milliseconds(1))
+        sendTrackingMotor(direction > 0 ? .left : .right, durationMs: pulseMs)
+        try? await Task.sleep(for: .milliseconds(pulseMs), tolerance: .milliseconds(1))
         sendTrackingMotor(.stop)
 
         // Robota ulaşma gecikmesi ≈ ölçülen RTT; jitter için pay bırak
@@ -271,10 +293,10 @@ final class GismoFaceViewModel: ObservableObject {
                                     at: Self.now(), latency: latency)
     }
 
-    private func sendTrackingMotor(_ cmd: RobotCommand) {
+    private func sendTrackingMotor(_ cmd: RobotCommand, durationMs: Int? = nil) {
         currentTrackingCommand = cmd
         trackingMotorRunning = cmd != .stop
-        WebSocketService.shared.sendRealtimeCommand(cmd, to: robot.id)
+        WebSocketService.shared.sendRealtimeCommand(cmd, durationMs: durationMs, to: robot.id)
     }
 
     /// Yalnızca takip robotu hareket ettirdiyse DUR gönderir (duygu hareketlerini bölmez, spam yok)
@@ -302,12 +324,20 @@ final class GismoFaceViewModel: ObservableObject {
         Task {
             await GismoMemoryService.shared.syncFromServer()
         }
-        geminiLive.prewarm(apiKey: gemini.apiKey)
+        if AIKeyStore.hasKey {
+            geminiLive.prewarm(apiKey: gemini.apiKey)
+        }
         setupVoice()
         vision.start() // Yüz takibini başlat
         startTrackingLoop()
         startRobotConnectionMonitor()
         startIncomingMailMonitor()
+    }
+
+    func onKeyUpdated() {
+        if AIKeyStore.hasKey {
+            geminiLive.prewarm(apiKey: gemini.apiKey)
+        }
     }
 
     func onDisappear() {
@@ -341,6 +371,9 @@ final class GismoFaceViewModel: ObservableObject {
                     WebSocketService.shared.connect()
                     if let robots = try? await WebSocketService.shared.fetchRobots(),
                        let match = robots.first(where: { $0.id == self.robot.id }) {
+                        self.robot = match
+                        self.gemini.robotBatteryPercent = match.clampedBatteryPercent
+                        self.gemini.robotBatteryVoltage = match.batteryVoltage
                         self.applyRobotOnlineState(match.isOnline)
                     } else {
                         let connected = WebSocketService.shared.isRobotConnected(
@@ -649,7 +682,7 @@ final class GismoFaceViewModel: ObservableObject {
     ]
 
     private func handleUtterance(_ text: String, isFromManualInput: Bool = false) async {
-        guard isRobotBodyOnline && !isThinking && !isSpeaking else { return }
+        guard isRobotBodyOnline && !robot.isBatteryDepleted && !isThinking && !isSpeaking else { return }
 
         isThinking = true
         lastConversationActivityAt = Date()
@@ -673,6 +706,20 @@ final class GismoFaceViewModel: ObservableObject {
         GismoSoundEngine.shared.play(.commandReceived)
         setEmotion(.thoughtful, for: 0, playSound: false)
 
+        // Erişim Anahtarı girilmemişse yalnızca kullanıcı konuşmaya çalıştığında bilgi ver
+        guard AIKeyStore.hasKey else {
+            let missingKeyMessage = "Benimle konuşabilmen için Ayarlar menüsünden Erişim Anahtarını girmen gerekiyor."
+            await presentAndSpeakResponse(
+                displayText: missingKeyMessage,
+                speechText: missingKeyMessage,
+                emotion: .thoughtful,
+                minDisplaySeconds: 5.0,
+                motorSteps: []
+            )
+            resetIdleTimer()
+            return
+        }
+
         // Fotoğraf komutu tespiti ("son çektiğin fotoyu yükle", "galerideki son fotoyu gönder" gibi komutlarda tekrar fotoğraf ÇEKMEMELİDİR)
         let lowerText = text.lowercased()
         let existingPhotoKeywords = [
@@ -682,9 +729,11 @@ final class GismoFaceViewModel: ObservableObject {
         ]
         let refersToExistingPhoto = existingPhotoKeywords.contains { lowerText.contains($0) }
         gemini.preferExistingPhotoInCurrentTurn = refersToExistingPhoto
+        gemini.currentTurnUserText = text
+        gemini.currentTurnIsVisualQuestion = GeminiService.isVisualAnalysisQuery(text)
 
         let isCloudSearchOrDownload = lowerText.contains("indir") || lowerText.contains("listele") || lowerText.contains("ara") || lowerText.contains("yükle") || lowerText.contains("yukle") || lowerText.contains("mail")
-        let isPhotoCommand = !isCloudSearchOrDownload && !refersToExistingPhoto && photoKeywords.contains { lowerText.contains($0) }
+        let isPhotoCommand = !gemini.currentTurnIsVisualQuestion && !isCloudSearchOrDownload && !refersToExistingPhoto && photoKeywords.contains { lowerText.contains($0) }
 
         var assistantReplyForMemory = ""
 
@@ -1114,6 +1163,17 @@ final class GismoFaceViewModel: ObservableObject {
             return GeminiMessage(text: "Harikayım, devrelerim enerji dolu! Sen nasılsın?", emotion: .happy, duration: 4.5, motorSequence: [])
         } else if lower.contains("kimsin") || lower.contains("adın ne") {
             return GeminiMessage(text: "Ben \(rName)! Senin sevimli robot arkadaşınım.", emotion: .happy, duration: 4.5, motorSequence: [])
+        } else if lower.contains("pil") || lower.contains("şarj") || lower.contains("sarj") || lower.contains("batarya") {
+            if let pct = robot.clampedBatteryPercent {
+                return GeminiMessage(
+                    text: "Pil seviyem şu an yüzde \(pct). Enerjim yerinde!",
+                    emotion: pct <= 20 ? .sad : .happy,
+                    duration: 4.5,
+                    motorSequence: []
+                )
+            } else {
+                return GeminiMessage(text: "Şu an pil sensörümden geçerli bir veri gelmiyor.", emotion: .neutral, duration: 4.0, motorSequence: [])
+            }
         } else if lower.contains("fotoğraf") || lower.contains("selfie") || lower.contains("resim") {
             return GeminiMessage(text: "Hemen fotoğrafını çekiyorum, gülümse!", emotion: .veryHappy, duration: 4.5, motorSequence: [])
         } else if lower.contains("uyu") || lower.contains("iyi geceler") {
@@ -1125,7 +1185,7 @@ final class GismoFaceViewModel: ObservableObject {
         } else if lower.contains("kız") || lower.contains("sinir") {
             return GeminiMessage(text: "Hey! Beni kızdırma, yoksa devrelerim ısınır!", emotion: .angry, duration: 4.5, motorSequence: [])
         } else {
-            return GeminiMessage(text: "Seni duydum! Yapay zeka bağlantım için Entegrasyonlar menüsünden Yapay Zeka Anahtarını kontrol edebilirsin.", emotion: .happy, duration: 5.0, motorSequence: [])
+            return GeminiMessage(text: "Seni duydum! Benimle konuşabilmen için Ayarlar menüsünden Erişim Anahtarını kontrol edebilirsin.", emotion: .happy, duration: 5.0, motorSequence: [])
         }
     }
 
@@ -1245,17 +1305,52 @@ final class GismoFaceViewModel: ObservableObject {
     }
 
     private func executeMotorSequence(_ steps: [MotorStep]) {
-        Task {
-            for step in steps {
-                do {
-                    try await WebSocketService.shared.sendCommand(step.command, to: robot.id)
-                    print("[Motor] \(step.command.rawValue) \(step.durationMs)ms")
-                } catch {
-                    print("[Motor] Komut hatası: \(error.localizedDescription)")
-                    break
+        guard !robot.isBatteryDepleted, !steps.isEmpty else { return }
+
+        // Devam eden takip veya önceki sekans varsa önce durdur
+        stopTrackingMotorIfNeeded()
+        motorSequenceTask?.cancel()
+
+        // Eğer sekans içinde belirgin bir dönüş (örn. 90°, 180°, 360°) varsa,
+        // hareket bittikten sonra yüz takibinin robotu hemen eski yöne geri çevirmemesi için kısa bekleme uygula
+        let hasDeliberateTurn = steps.contains { ($0.command == .left || $0.command == .right) && $0.durationMs >= 250 }
+        let totalActiveMs = steps.reduce(0) { $0 + max(0, $1.durationMs) }
+        if hasDeliberateTurn {
+            trackingHoldUntil = Self.now() + (Double(totalActiveMs) / 1000.0) + 4.5
+        }
+
+        motorSequenceTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isExecutingMotorSequence = true
+            defer {
+                self.isExecutingMotorSequence = false
+            }
+
+            let activeIndices = steps.indices.filter { steps[$0].command != .stop && steps[$0].durationMs > 0 }
+            guard !activeIndices.isEmpty else {
+                WebSocketService.shared.sendRealtimeCommand(.stop, to: self.robot.id)
+                return
+            }
+
+            for (idxPosition, stepIndex) in activeIndices.enumerated() {
+                if Task.isCancelled {
+                    WebSocketService.shared.sendRealtimeCommand(.stop, to: self.robot.id)
+                    return
                 }
-                if step.durationMs > 0 {
-                    try? await Task.sleep(for: .milliseconds(step.durationMs))
+                let step = steps[stepIndex]
+                let ms = max(20, step.durationMs)
+
+                // Ack beklemeden gerçek zamanlı gönder + duration_ms ile sunucu/ESP32 zamanlayıcısını tetikle
+                WebSocketService.shared.sendRealtimeCommand(step.command, durationMs: ms, to: self.robot.id)
+                print("[Motor] \(step.command.rawValue) \(ms)ms (realtime + duration_ms)")
+
+                try? await Task.sleep(for: .milliseconds(ms), tolerance: .milliseconds(1))
+                WebSocketService.shared.sendRealtimeCommand(.stop, to: self.robot.id)
+
+                // Ardışık iki hareket adımı arasında (örn. 2cm ileri → 2cm geri) tekerlek ve sarhoş tekerlek
+                // ataletinin tamamen sönümlenmesi için kısa duruş payı bırak
+                if idxPosition < activeIndices.count - 1 {
+                    try? await Task.sleep(for: .milliseconds(120), tolerance: .milliseconds(2))
                 }
             }
         }
@@ -1282,20 +1377,37 @@ final class GismoVisionService: NSObject, ObservableObject, ARSessionDelegate {
     /// x: 0=sol, 0.5=merkez, 1=sağ  |  nil: yüz yok
     @Published var faceScreenPosition: CGPoint? = nil
 
+    /// 60 Hz ham yüz X örneği (-1...+1) — SwiftUI @Published tetiklemeden doğrudan FaceTrackingCore'a akar
+    var onFaceSample: ((Double) -> Void)?
+
     // CameraTrackingPanel bu session'ı ARSCNView'a verir
     let session = ARSession()
     private var isRunning = false
+    private let visionQueue = DispatchQueue(label: "com.gismo.vision.bodypose", qos: .userInitiated)
 
-    // MARK: - Vision Throttle (nonisolated fonksiyondan erişilir — ayrı class ile thread-safe)
+    // MARK: - Vision & UI Throttle (nonisolated fonksiyondan erişilir — ayrı class ile thread-safe)
     private final class FrameThrottle: @unchecked Sendable {
-        var lastTime: TimeInterval = 0
+        var lastVisionTime: TimeInterval = 0
+        var lastUIPublishTime: TimeInterval = 0
+        var isProcessingVision: Bool = false
+        var isTrackingPanelActive: Bool = false
+        var isFaceCurrentlyDetected: Bool = false
     }
     private let throttle = FrameThrottle()
-    private let visionInterval: TimeInterval = 0.14  // ~7 FPS Vision işleme
+    private let visionInterval: TimeInterval = 0.22  // ~4.5 FPS arka plan Vision işleme (yalnızca yüz yokken ve panel açıkken)
+    private let uiPublishInterval: TimeInterval = 0.045 // ~22 FPS SwiftUI overlay güncellemesi (60Hz main-thread darboğazını önler)
 
     override init() {
         super.init()
         session.delegate = self
+    }
+
+    func setTrackingPanelActive(_ active: Bool) {
+        throttle.isTrackingPanelActive = active
+        if !active {
+            isBodyDetected = false
+            bodyOffset = .zero
+        }
     }
 
     // MARK: - Lifecycle
@@ -1325,6 +1437,46 @@ final class GismoVisionService: NSObject, ObservableObject, ARSessionDelegate {
             self.bodyOffset         = .zero
             self.faceScreenPosition = nil
         }
+    }
+
+    /// ARKit oturumundaki canlı kamera karesini fotoğraf çekme efekti/flaşı olmadan anında JPEG'e çevirir.
+    func captureCurrentFrameJPEG(maxDimension: CGFloat = 768) -> Data? {
+        guard isRunning, let pixelBuffer = session.currentFrame?.capturedImage else { return nil }
+        let interfaceOrientation = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first?.interfaceOrientation ?? .landscapeRight
+        let cgOrientation: CGImagePropertyOrientation
+        switch interfaceOrientation {
+        case .portrait:             cgOrientation = .leftMirrored
+        case .portraitUpsideDown:   cgOrientation = .rightMirrored
+        case .landscapeLeft:        cgOrientation = .downMirrored
+        case .landscapeRight, .unknown:
+            cgOrientation = .upMirrored
+        @unknown default:           cgOrientation = .upMirrored
+        }
+        let ciImage = CIImage(cvPixelBuffer: pixelBuffer).oriented(cgOrientation)
+        let context = CIContext(options: [.useSoftwareRenderer: false])
+        guard let cgImage = context.createCGImage(ciImage, from: ciImage.extent) else { return nil }
+        let uiImage = UIImage(cgImage: cgImage)
+        return Self.resizedJPEGData(from: uiImage, maxDimension: maxDimension, quality: 0.72)
+    }
+
+    static func resizedJPEGData(from image: UIImage, maxDimension: CGFloat = 768, quality: CGFloat = 0.72) -> Data? {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return image.jpegData(compressionQuality: quality) }
+        let maxSide = max(size.width, size.height)
+        if maxSide <= maxDimension {
+            return image.jpegData(compressionQuality: quality)
+        }
+        let scale = maxDimension / maxSide
+        let targetSize = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        let resized = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        return resized.jpegData(compressionQuality: quality)
     }
 
     // MARK: - ARSessionDelegate: Anchor (yüz 3D mesh + ifade)
@@ -1368,11 +1520,31 @@ final class GismoVisionService: NSObject, ObservableObject, ARSessionDelegate {
         let eyeX = (nx - 0.5) * 2.0
         let eyeY = (ny - 0.5) * 2.0
 
+        throttle.isFaceCurrentlyDetected = true
+        let now = frame.timestamp
+        let shouldUpdateUI = (now - throttle.lastUIPublishTime) >= uiPublishInterval
+        if shouldUpdateUI {
+            throttle.lastUIPublishTime = now
+        }
+
         Task { @MainActor in
-            self.isFaceDetected     = true
-            self.faceScreenPosition = CGPoint(x: nx, y: ny)
+            // 1. Motor takip çekirdeğine tam 60 Hz ham örnek gönder (SwiftUI view ağacını yormaz)
+            self.onFaceSample?(Double(eyeX))
+
+            // 2. Boolean durumları yalnızca gerçekten değiştiğinde yayınla
+            if !self.isFaceDetected { self.isFaceDetected = true }
             if self.isSmiling != smiling { self.isSmiling = smiling }
-            withAnimation(.interactiveSpring(response: 0.15, dampingFraction: 0.85, blendDuration: 0)) {
+
+            // 3. UI koordinatlarını ~22 Hz ve anlamlı değişim olduğunda yayınla (60Hz SwiftUI re-render fırtınasını önler)
+            if shouldUpdateUI || self.faceScreenPosition == nil {
+                let newPos = CGPoint(x: nx, y: ny)
+                if let oldPos = self.faceScreenPosition {
+                    if abs(oldPos.x - newPos.x) > 0.004 || abs(oldPos.y - newPos.y) > 0.004 {
+                        self.faceScreenPosition = newPos
+                    }
+                } else {
+                    self.faceScreenPosition = newPos
+                }
                 self.eyeOffset = CGPoint(x: eyeX, y: -eyeY)
             }
         }
@@ -1381,8 +1553,9 @@ final class GismoVisionService: NSObject, ObservableObject, ARSessionDelegate {
     /// Yüz anchor kaldırıldığında (gerçek yüz kaybı) durumu sıfırla.
     nonisolated func session(_ session: ARSession, didRemove anchors: [ARAnchor]) {
         guard anchors.contains(where: { $0 is ARFaceAnchor }) else { return }
+        throttle.isFaceCurrentlyDetected = false
         Task { @MainActor in
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
                 self.eyeOffset          = .zero
                 self.isFaceDetected     = false
                 self.faceScreenPosition = nil
@@ -1390,38 +1563,48 @@ final class GismoVisionService: NSObject, ObservableObject, ARSessionDelegate {
         }
     }
 
-    // MARK: - ARSessionDelegate: Frame (Vision vücut pozu — yüz için ARKit kullanılıyor)
+    // MARK: - ARSessionDelegate: Frame (Vision vücut pozu — yalnızca takip paneli açık ve yüz yokken arka planda çalışır)
 
     nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        guard throttle.isTrackingPanelActive, !throttle.isFaceCurrentlyDetected, !throttle.isProcessingVision else { return }
         let now = frame.timestamp
-        guard now - throttle.lastTime > visionInterval else { return }
-        throttle.lastTime = now
+        guard now - throttle.lastVisionTime > visionInterval else { return }
+        throttle.lastVisionTime = now
+        throttle.isProcessingVision = true
 
-        // Sadece vücut pozu — yüz pozisyonu artık ARKit anchor'dan geliyor
-        let bodyReq = VNDetectHumanBodyPoseRequest()
-        let handler = VNImageRequestHandler(cvPixelBuffer: frame.capturedImage,
-                                             orientation: .right,
-                                             options: [:])
-        try? handler.perform([bodyReq])
+        let pixelBuffer = frame.capturedImage
+        let throttleRef = self.throttle
+        visionQueue.async { [weak self] in
+            defer { throttleRef.isProcessingVision = false }
+            let bodyReq = VNDetectHumanBodyPoseRequest()
+            let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer,
+                                                 orientation: .right,
+                                                 options: [:])
+            try? handler.perform([bodyReq])
 
-        let bodyObs = bodyReq.results?.first
-        var bodyX: CGFloat? = nil
-        if let obs = bodyObs {
-            for joint: VNHumanBodyPoseObservation.JointName in [.neck, .root] {
-                if let pt = try? obs.recognizedPoint(joint), pt.confidence > 0.6 {
-                    bodyX = CGFloat(pt.location.x)
-                    break
+            let bodyObs = bodyReq.results?.first
+            var bodyX: CGFloat? = nil
+            if let obs = bodyObs {
+                for joint: VNHumanBodyPoseObservation.JointName in [.neck, .root] {
+                    if let pt = try? obs.recognizedPoint(joint), pt.confidence > 0.6 {
+                        bodyX = CGFloat(pt.location.x)
+                        break
+                    }
                 }
             }
-        }
 
-        Task { @MainActor in
-            if let bx = bodyX {
-                self.isBodyDetected = true
-                self.bodyOffset     = CGPoint(x: (bx - 0.5) * 2.0, y: 0)
-            } else {
-                self.isBodyDetected = false
-                self.bodyOffset     = .zero
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let bx = bodyX {
+                    if !self.isBodyDetected { self.isBodyDetected = true }
+                    let newOffset = CGPoint(x: (bx - 0.5) * 2.0, y: 0)
+                    if abs(self.bodyOffset.x - newOffset.x) > 0.01 {
+                        self.bodyOffset = newOffset
+                    }
+                } else if self.isBodyDetected {
+                    self.isBodyDetected = false
+                    self.bodyOffset     = .zero
+                }
             }
         }
     }

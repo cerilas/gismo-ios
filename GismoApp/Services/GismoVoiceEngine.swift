@@ -86,6 +86,10 @@ final class GismoVoiceEngine: ObservableObject {
 
         let node = audioEngine.inputNode
         let recordingFormat = node.outputFormat(forBus: 0)
+        guard recordingFormat.sampleRate > 0, recordingFormat.channelCount > 0 else {
+            print("[Voice] Geçersiz ses formatı (sampleRate=\(recordingFormat.sampleRate), ch=\(recordingFormat.channelCount))")
+            return
+        }
         
         // Tap kurmadan önce temizle
         node.removeTap(onBus: 0)
